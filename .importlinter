@@ -3,19 +3,22 @@ root_packages =
     pageground_core
     pageground_bench
     pageground_env
+    pageground_serve
 
 [importlinter:contract:core-is-leaf]
-name = pageground_core never imports pageground_bench or pageground_env
+name = pageground_core never imports pageground_bench, pageground_env, or pageground_serve
 type = forbidden
 source_modules =
     pageground_core
 forbidden_modules =
     pageground_bench
     pageground_env
+    pageground_serve
 
-[importlinter:contract:bench-and-env-are-independent]
-name = pageground_bench and pageground_env stay decoupled
+[importlinter:contract:siblings-are-independent]
+name = pageground_bench, pageground_env, and pageground_serve stay decoupled
 type = independence
 modules =
     pageground_bench
     pageground_env
+    pageground_serve

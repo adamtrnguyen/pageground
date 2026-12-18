@@ -10,6 +10,7 @@ dependencies = [
     "pageground-core",
     "pageground-bench",
     "pageground-env",
+    "pageground-serve",
 ]
 
 [tool.uv.workspace]
@@ -19,6 +20,7 @@ members = ["packages/*"]
 pageground-core = { workspace = true }
 pageground-bench = { workspace = true }
 pageground-env = { workspace = true }
+pageground-serve = { workspace = true }
 
 [dependency-groups]
 dev = [
@@ -42,6 +44,7 @@ src = [
     "packages/pageground-core/src",
     "packages/pageground-bench/src",
     "packages/pageground-env/src",
+    "packages/pageground-serve/src",
     "tests",
 ]
 
@@ -72,6 +75,7 @@ extra-paths = [
     "packages/pageground-core/src",
     "packages/pageground-bench/src",
     "packages/pageground-env/src",
+    "packages/pageground-serve/src",
 ]
 
 [tool.pytest.ini_options]
