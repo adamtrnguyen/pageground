@@ -13,6 +13,10 @@ dependencies = [
     "pageground-serve",
 ]
 
+[project.optional-dependencies]
+ingest = ["pageground-core[ingest]"]
+lancedb = ["pageground-serve[lancedb]"]
+
 [tool.uv.workspace]
 members = ["packages/*"]
 

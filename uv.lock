@@ -1724,6 +1724,14 @@ dependencies = [
     { name = "pageground-serve" },
 ]
 
+[package.optional-dependencies]
+ingest = [
+    { name = "pageground-core", extra = ["ingest"] },
+]
+lancedb = [
+    { name = "pageground-serve", extra = ["lancedb"] },
+]
+
 [package.dev-dependencies]
 dev = [
     { name = "codespell" },
@@ -1743,9 +1751,12 @@ dev = [
 requires-dist = [
     { name = "pageground-bench", editable = "packages/pageground-bench" },
     { name = "pageground-core", editable = "packages/pageground-core" },
+    { name = "pageground-core", extras = ["ingest"], marker = "extra == 'ingest'", editable = "packages/pageground-core" },
     { name = "pageground-env", editable = "packages/pageground-env" },
     { name = "pageground-serve", editable = "packages/pageground-serve" },
+    { name = "pageground-serve", extras = ["lancedb"], marker = "extra == 'lancedb'", editable = "packages/pageground-serve" },
 ]
+provides-extras = ["ingest", "lancedb"]
 
 [package.metadata.requires-dev]
 dev = [

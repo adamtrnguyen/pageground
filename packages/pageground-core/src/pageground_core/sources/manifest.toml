@@ -1,0 +1,202 @@
+# Pinned, versioned open-license corpus manifest for `pageground-corpus`.
+# Every target is strictly validated at load and build time against `ALLOWED_OPEN_LICENSES`.
+# Set `sha256` (lowercase 64-char hex) to lock any target fail-closed against upstream drift,
+# or pass `--lock-checksums` to `pageground-bench build-corpus` to emit a checksum-locked copy.
+
+schema_version = "1"
+manifest_id = "pageground-corpus-v1"
+description = "Reproducible open-license corpus across OpenStax CC-BY textbooks, version-pinned arXiv CC-BY ML/systems papers, and immutable technical docs / IETF RFCs."
+
+# ---------------------------------------------------------------------------
+# OpenStax CC-BY-4.0 Open Textbooks (corpus = "books")
+# ---------------------------------------------------------------------------
+
+[[targets]]
+target_id = "openstax-calculus-volume-1"
+source_kind = "openstax"
+corpus = "books"
+title = "Calculus Volume 1"
+spdx_license = "CC-BY-4.0"
+tier = "smoke"
+url = "https://assets.openstax.org/oscms-prodcms/media/documents/CalculusVolume1-OP.pdf"
+source_url = "https://openstax.org/details/books/calculus-volume-1"
+year = 2016
+version = "1e-OP"
+sha256 = ""
+
+[[targets]]
+target_id = "openstax-introductory-statistics-2e"
+source_kind = "openstax"
+corpus = "books"
+title = "Introductory Statistics 2e"
+spdx_license = "CC-BY-4.0"
+tier = "full"
+url = "https://assets.openstax.org/oscms-prodcms/media/documents/IntroductoryStatistics2e-WEB.pdf"
+source_url = "https://openstax.org/details/books/introductory-statistics-2e"
+year = 2023
+version = "2e"
+sha256 = ""
+
+[[targets]]
+target_id = "openstax-university-physics-volume-1"
+source_kind = "openstax"
+corpus = "books"
+title = "University Physics Volume 1"
+spdx_license = "CC-BY-4.0"
+tier = "full"
+url = "https://assets.openstax.org/oscms-prodcms/media/documents/UniversityPhysicsVolume1-WEB.pdf"
+source_url = "https://openstax.org/details/books/university-physics-volume-1"
+year = 2016
+version = "1e"
+sha256 = ""
+
+[[targets]]
+target_id = "openstax-principles-of-economics-3e"
+source_kind = "openstax"
+corpus = "books"
+title = "Principles of Economics 3e"
+spdx_license = "CC-BY-4.0"
+tier = "full"
+url = "https://assets.openstax.org/oscms-prodcms/media/documents/PrinciplesofEconomics3e-WEB.pdf"
+source_url = "https://openstax.org/details/books/principles-economics-3e"
+year = 2022
+version = "3e"
+sha256 = ""
+
+[[targets]]
+target_id = "openstax-precalculus-2e"
+source_kind = "openstax"
+corpus = "books"
+title = "Precalculus 2e"
+spdx_license = "CC-BY-4.0"
+tier = "full"
+url = "https://assets.openstax.org/oscms-prodcms/media/documents/Precalculus2e-WEB.pdf"
+source_url = "https://openstax.org/details/books/precalculus-2e"
+year = 2021
+version = "2e"
+sha256 = ""
+
+# ---------------------------------------------------------------------------
+# Version-Pinned arXiv CC-BY-4.0 ML / Systems / RAG Papers (corpus = "papers")
+# ---------------------------------------------------------------------------
+
+[[targets]]
+target_id = "arxiv-2309.06180v1"
+source_kind = "arxiv"
+corpus = "papers"
+title = "Efficient Memory Management for Large Language Model Serving with PagedAttention"
+spdx_license = "CC-BY-4.0"
+tier = "smoke"
+url = "https://arxiv.org/pdf/2309.06180v1.pdf"
+source_url = "https://arxiv.org/abs/2309.06180v1"
+year = 2023
+version = "v1"
+sha256 = ""
+
+[[targets]]
+target_id = "arxiv-2310.11511v1"
+source_kind = "arxiv"
+corpus = "papers"
+title = "Self-RAG: Learning to Retrieve, Generate, and Critique through Self-Reflection"
+spdx_license = "CC-BY-4.0"
+tier = "full"
+url = "https://arxiv.org/pdf/2310.11511v1.pdf"
+source_url = "https://arxiv.org/abs/2310.11511v1"
+year = 2023
+version = "v1"
+sha256 = ""
+
+[[targets]]
+target_id = "arxiv-2407.01219v1"
+source_kind = "arxiv"
+corpus = "papers"
+title = "Searching for Best Practices in Retrieval-Augmented Generation"
+spdx_license = "CC-BY-4.0"
+tier = "full"
+url = "https://arxiv.org/pdf/2407.01219v1.pdf"
+source_url = "https://arxiv.org/abs/2407.01219v1"
+year = 2024
+version = "v1"
+sha256 = ""
+
+[[targets]]
+target_id = "arxiv-2305.18290v3"
+source_kind = "arxiv"
+corpus = "papers"
+title = "Direct Preference Optimization: Your Language Model is Secretly a Reward Model"
+spdx_license = "CC-BY-4.0"
+tier = "full"
+url = "https://arxiv.org/pdf/2305.18290v3.pdf"
+source_url = "https://arxiv.org/abs/2305.18290v3"
+year = 2024
+version = "v3"
+sha256 = ""
+
+[[targets]]
+target_id = "arxiv-2404.16130v2"
+source_kind = "arxiv"
+corpus = "papers"
+title = "From Local to Global: A Graph RAG Approach to Query-Focused Summarization"
+spdx_license = "CC-BY-4.0"
+tier = "full"
+url = "https://arxiv.org/pdf/2404.16130v2.pdf"
+source_url = "https://arxiv.org/abs/2404.16130v2"
+year = 2025
+version = "v2"
+sha256 = ""
+
+# ---------------------------------------------------------------------------
+# Version-Pinned Technical Docs & IETF RFCs (corpus = "docs")
+# ---------------------------------------------------------------------------
+
+[[targets]]
+target_id = "ietf-rfc-9110"
+source_kind = "docs"
+corpus = "docs"
+title = "IETF RFC 9110: HTTP Semantics"
+spdx_license = "IETF-RFC"
+tier = "smoke"
+url = "https://www.rfc-editor.org/rfc/rfc9110.html"
+source_url = "https://www.rfc-editor.org/rfc/rfc9110.html"
+year = 2022
+version = "RFC9110"
+sha256 = ""
+
+[[targets]]
+target_id = "pytorch-2.6-cuda-semantics"
+source_kind = "docs"
+corpus = "docs"
+title = "PyTorch 2.6 CUDA Semantics"
+spdx_license = "BSD-3-Clause"
+tier = "smoke"
+url = "https://pytorch.org/docs/2.6/notes/cuda.html"
+source_url = "https://pytorch.org/docs/2.6/notes/cuda.html"
+year = 2025
+version = "2.6"
+sha256 = ""
+
+[[targets]]
+target_id = "ietf-rfc-9114"
+source_kind = "docs"
+corpus = "docs"
+title = "IETF RFC 9114: HTTP/3"
+spdx_license = "IETF-RFC"
+tier = "full"
+url = "https://www.rfc-editor.org/rfc/rfc9114.html"
+source_url = "https://www.rfc-editor.org/rfc/rfc9114.html"
+year = 2022
+version = "RFC9114"
+sha256 = ""
+
+[[targets]]
+target_id = "ray-2.43.0-serve-architecture"
+source_kind = "docs"
+corpus = "docs"
+title = "Ray 2.43.0 Serve Architecture"
+spdx_license = "Apache-2.0"
+tier = "full"
+url = "https://docs.ray.io/en/releases-2.43.0/serve/architecture.html"
+source_url = "https://docs.ray.io/en/releases-2.43.0/serve/architecture.html"
+year = 2025
+version = "2.43.0"
+sha256 = ""

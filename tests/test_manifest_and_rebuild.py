@@ -1,0 +1,396 @@
+"""Offline tests for pinned `manifest.toml`, SHA-256 download cache, deterministic Parquet rebuild, and CLI."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import re
+from pathlib import Path
+from typing import Any
+
+import pyarrow.parquet as pq
+import pymupdf
+import pytest
+from typer.testing import CliRunner
+
+from pageground_bench.cli import create_app
+from pageground_core.corpus import verify_built_corpus
+from pageground_core.schema import ALLOWED_OPEN_LICENSES, LicenseViolationError
+from pageground_core.sources import (
+    ChecksumMismatchError,
+    DownloadCache,
+    ManifestTarget,
+    build_corpus_from_manifest,
+    load_corpus_manifest,
+)
+
+_ARXIV_VERSION_RE = re.compile(r"v\d+$")
+
+
+def _make_pdf(title: str) -> bytes:
+    doc = pymupdf.open()
+    for idx, body in enumerate(
+        (
+            f"{title}: Page 1 discusses deterministic page provenance and open licensing.",
+            f"{title}: Page 2 evaluates verifiable quote spans and retrieval recall.",
+        ),
+        start=1,
+    ):
+        page = doc.new_page()
+        page.insert_text((72, 72), f"Section {idx}: {body}")
+    doc.set_toc([[1, "Section 1", 1], [1, "Section 2", 2]])
+    raw = doc.tobytes()
+    doc.close()
+    return raw
+
+
+def _make_html(title: str, anchor: str) -> bytes:
+    html = (
+        "<!doctype html><html><body><main>"
+        f"<section id='{anchor}'><h1>{title}</h1>"
+        f"<p>{title} provides version-pinned specification semantics for grounded retrieval.</p>"
+        "</section>"
+        "<section id='details'><h2>Details</h2>"
+        "<p>Every section anchor maps deterministically to a synthetic page coordinate.</p>"
+        "</section>"
+        "</main></body></html>"
+    )
+    return html.encode("utf-8")
+
+
+class _FakeLanceTable:
+    def __init__(self, rows: list[dict[str, Any]]) -> None:
+        self.rows = rows
+        self.fts_columns: list[str] = []
+
+    def create_fts_index(self, column: str, *, replace: bool = False) -> None:
+        del replace
+        self.fts_columns.append(column)
+
+
+class _FakeLanceDb:
+    def __init__(self) -> None:
+        self.tables: dict[str, _FakeLanceTable] = {}
+
+    def create_table(self, name: str, *, data: list[dict[str, Any]], mode: str = "create") -> _FakeLanceTable:
+        del mode
+        tbl = _FakeLanceTable(list(data))
+        self.tables[name] = tbl
+        return tbl
+
+    def open_table(self, name: str) -> _FakeLanceTable:
+        return self.tables[name]
+
+
+class _FakeLanceModule:
+    def __init__(self) -> None:
+        self.connected_paths: list[str] = []
+        self.db = _FakeLanceDb()
+
+    def connect(self, path: str) -> _FakeLanceDb:
+        self.connected_paths.append(path)
+        return self.db
+
+
+def _fake_fetcher_factory() -> tuple[Any, list[str]]:
+    pdf_cache = {
+        "openstax": _make_pdf("OpenStax Textbook"),
+        "arxiv": _make_pdf("arXiv Paper"),
+    }
+    calls: list[str] = []
+
+    def fetch(url: str) -> bytes:
+        calls.append(url)
+        if "openstax.org" in url:
+            return pdf_cache["openstax"]
+        if "arxiv.org" in url:
+            return pdf_cache["arxiv"]
+        if "rfc9110" in url:
+            return _make_html("IETF RFC 9110", "http-semantics")
+        if "cuda.html" in url:
+            return _make_html("PyTorch CUDA Semantics", "cuda-semantics")
+        return _make_html("Pinned Technical Doc", "overview")
+
+    return fetch, calls
+
+
+def test_bundled_manifest_profiles_version_pins_and_spdx_gate(tmp_path: Path) -> None:
+    manifest = load_corpus_manifest()
+    assert manifest.schema_version == "1"
+    assert manifest.manifest_id == "pageground-corpus-v1"
+    assert len(manifest.sha256) == 64
+
+    smoke = manifest.select(profile="smoke")
+    full = manifest.select(profile="full")
+    assert 3 <= len(smoke) <= 4
+    assert 10 <= len(full) <= 15
+    assert {t.source_kind for t in smoke} == {"openstax", "arxiv", "docs"}
+    assert {t.source_kind for t in full} == {"openstax", "arxiv", "docs"}
+
+    for target in full:
+        assert target.spdx_license in ALLOWED_OPEN_LICENSES
+        if target.source_kind == "arxiv":
+            assert _ARXIV_VERSION_RE.search(target.target_id), f"missing version pin: {target.target_id}"
+            assert _ARXIV_VERSION_RE.search(target.version), f"missing version field: {target.version}"
+
+    # Fail closed on non-allowlisted SPDX license in custom manifest
+    bad_license_toml = tmp_path / "bad_license.toml"
+    bad_license_toml.write_text(
+        """
+schema_version = "1"
+manifest_id = "bad"
+description = "Should fail closed"
+
+[[targets]]
+target_id = "closed-book"
+source_kind = "openstax"
+corpus = "books"
+title = "Non-Commercial Book"
+spdx_license = "CC-BY-NC-SA-4.0"
+tier = "smoke"
+url = "https://example.org/book.pdf"
+source_url = "https://example.org/book"
+sha256 = ""
+""".strip()
+        + "\n",
+        encoding="utf-8",
+    )
+    with pytest.raises(LicenseViolationError):
+        load_corpus_manifest(bad_license_toml)
+
+    # Fail closed on malformed sha256 or duplicate target_id
+    bad_sha_toml = tmp_path / "bad_sha.toml"
+    bad_sha_toml.write_text(
+        """
+schema_version = "1"
+manifest_id = "bad-sha"
+description = "Bad checksum format"
+
+[[targets]]
+target_id = "doc-1"
+source_kind = "docs"
+corpus = "docs"
+title = "Doc 1"
+spdx_license = "MIT"
+tier = "smoke"
+url = "https://example.org/doc1.html"
+source_url = "https://example.org/doc1.html"
+sha256 = "not-a-valid-hex-digest"
+""".strip()
+        + "\n",
+        encoding="utf-8",
+    )
+    with pytest.raises(ValueError, match="64-char"):
+        load_corpus_manifest(bad_sha_toml)
+
+
+def test_download_cache_hit_and_fail_closed_sha256_verification(tmp_path: Path) -> None:
+    payload = _make_html("Spec Doc", "intro")
+    good_sha = hashlib.sha256(payload).hexdigest()
+    fetches: list[str] = []
+
+    def fake_fetch(url: str) -> bytes:
+        fetches.append(url)
+        return payload
+
+    cache = DownloadCache(tmp_path / "cache", fetch_bytes=fake_fetch)
+    target = ManifestTarget(
+        target_id="spec-doc-v1",
+        source_kind="docs",
+        corpus="docs",
+        title="Spec Doc",
+        spdx_license="Apache-2.0",
+        tier="smoke",
+        url="https://example.org/spec/v1.html",
+        source_url="https://example.org/spec/v1.html",
+        sha256=good_sha,
+    )
+
+    first = cache.get(target)
+    assert first.cache_hit is False
+    assert first.sha256 == good_sha
+    assert first.checksum_locked is True
+    assert len(fetches) == 1
+
+    # Second fetch is an instant cache hit (zero network calls)
+    second = cache.get(target)
+    assert second.cache_hit is True
+    assert second.payload == payload
+    assert len(fetches) == 1
+
+    # Tampering with cached file fails closed immediately on cache hit
+    cache.path_for(target).write_bytes(b"corrupted bytes")
+    with pytest.raises(ChecksumMismatchError, match="cached target"):
+        cache.get(target)
+
+    # Mismatched checksum on fresh fetch fails closed and does NOT poison cache
+    wrong_target = ManifestTarget(
+        target_id="wrong-doc",
+        source_kind="docs",
+        corpus="docs",
+        title="Wrong Checksum Doc",
+        spdx_license="MIT",
+        tier="smoke",
+        url="https://example.org/wrong.html",
+        source_url="https://example.org/wrong.html",
+        sha256="0" * 64,
+    )
+    with pytest.raises(ChecksumMismatchError, match="fetched target"):
+        cache.get(wrong_target)
+    assert not cache.path_for(wrong_target).exists()
+
+
+def test_deterministic_parquet_rebuild_cache_reuse_lock_and_lancedb_index(tmp_path: Path) -> None:
+    fetch, calls = _fake_fetcher_factory()
+    cache_dir = tmp_path / "cache"
+    out_1 = tmp_path / "build_1"
+    out_2 = tmp_path / "build_2"
+
+    r1 = build_corpus_from_manifest(
+        profile="smoke",
+        out_dir=out_1,
+        cache_dir=cache_dir,
+        output_format="parquet",
+        lock_checksums=True,
+        fetch_bytes=fetch,
+    )
+    assert r1.cache_misses == 4
+    assert r1.cache_hits == 0
+    assert len(calls) == 4
+    assert r1.counts["documents"] == 4
+    assert r1.counts["pages"] >= 8
+    assert r1.counts["chunks"] >= 8
+    assert r1.locked_manifest_path is not None
+    assert r1.locked_manifest_path.is_file()
+
+    # Second build reuses cache (0 new fetches!) and produces byte-identical Parquet + build_manifest.json
+    r2 = build_corpus_from_manifest(
+        profile="smoke",
+        out_dir=out_2,
+        cache_dir=cache_dir,
+        output_format="parquet",
+        fetch_bytes=fetch,
+    )
+    assert r2.cache_misses == 0
+    assert r2.cache_hits == 4
+    assert len(calls) == 4
+    assert r1.build_sha256 == r2.build_sha256
+    assert r1.build_manifest_path.read_bytes() == r2.build_manifest_path.read_bytes()
+
+    for artifact in ("documents.parquet", "pages.parquet", "sections.parquet", "chunks.parquet"):
+        h1 = hashlib.sha256((out_1 / artifact).read_bytes()).hexdigest()
+        h2 = hashlib.sha256((out_2 / artifact).read_bytes()).hexdigest()
+        assert h1 == h2
+
+    # Verify deterministic row ordering in exported Parquet tables
+    doc_ids = [row["document_id"] for row in pq.read_table(out_1 / "documents.parquet").to_pylist()]
+    assert doc_ids == sorted(doc_ids)
+    page_keys = [(row["document_id"], row["pdf_page"]) for row in pq.read_table(out_1 / "pages.parquet").to_pylist()]
+    assert page_keys == sorted(page_keys)
+
+    # Verify locked manifest reloads and enforces exact checksums
+    locked = load_corpus_manifest(r1.locked_manifest_path)
+    smoke_locked = locked.select(profile="smoke")
+    assert all(len(t.normalized_sha256) == 64 for t in smoke_locked)
+
+    # Verify build_manifest.json passes fail-closed verify_built_corpus, and tampering is rejected
+    report = verify_built_corpus(out_1)
+    assert report.document_count == 4
+    assert report.manifest_sha256 == r1.build_sha256
+    assert set(report.verified_files) == {
+        "chunks.parquet",
+        "documents.parquet",
+        "pages.parquet",
+        "sections.parquet",
+    }
+
+    (out_2 / "documents.parquet").write_bytes(b"tampered")
+    with pytest.raises(ValueError, match="sha256 mismatch"):
+        verify_built_corpus(out_2)
+
+    # Verify optional LanceDB index build with injected fake lancedb module
+    fake_lance = _FakeLanceModule()
+    out_3 = tmp_path / "build_with_index"
+    r3 = build_corpus_from_manifest(
+        manifest=locked,
+        profile="smoke",
+        out_dir=out_3,
+        cache_dir=cache_dir,
+        output_format="parquet",
+        build_index=True,
+        fetch_bytes=fetch,
+        lancedb_module=fake_lance,
+    )
+    assert r3.lancedb_index["built"] is True
+    assert r3.lancedb_index["fts_index"] is True
+    assert set(fake_lance.db.tables) == {"documents", "pages", "toc", "chunks"}
+    assert fake_lance.db.tables["chunks"].fts_columns == ["text"]
+
+
+def test_cli_build_corpus_profiles_execute_and_validate_corpus(tmp_path: Path) -> None:
+    fetch, calls = _fake_fetcher_factory()
+    cli_app = create_app(fetch_bytes=fetch)
+    runner = CliRunner()
+
+    # 1. Dry-run smoke vs full profiles without hitting network
+    res_smoke_dry = runner.invoke(cli_app, ["build-corpus", "--profile", "smoke", "--dry-run"])
+    assert res_smoke_dry.exit_code == 0
+    assert "[DRY-RUN]" in res_smoke_dry.stdout
+    assert "profile=smoke 4 target(s)" in res_smoke_dry.stdout
+    assert len(calls) == 0
+
+    res_full_dry = runner.invoke(cli_app, ["build-corpus", "--profile", "full", "--dry-run"])
+    assert res_full_dry.exit_code == 0
+    assert "profile=full 14 target(s)" in res_full_dry.stdout
+    assert len(calls) == 0
+
+    # 2. Execute smoke build via CLI with fake fetcher + checksum locking
+    out_dir = tmp_path / "smoke_out"
+    cache_dir = tmp_path / "smoke_cache"
+    res_exec = runner.invoke(
+        cli_app,
+        [
+            "build-corpus",
+            "--profile",
+            "smoke",
+            "--out-dir",
+            str(out_dir),
+            "--cache-dir",
+            str(cache_dir),
+            "--lock-checksums",
+            "--no-dry-run",
+        ],
+    )
+    assert res_exec.exit_code == 0
+    assert "Built parquet corpus" in res_exec.stdout
+    assert "4 docs" in res_exec.stdout
+    assert "omitted" in res_exec.stdout
+    assert (out_dir / "build_manifest.json").is_file()
+    assert (out_dir / "corpus_manifest.lock.toml").is_file()
+
+    # 3. Validate built corpus directory & locked TOML manifest via `validate-corpus`
+    res_val = runner.invoke(cli_app, ["validate-corpus", "--path", str(out_dir)])
+    assert res_val.exit_code == 0
+    assert "OK: verified parquet corpus (4 docs" in res_val.stdout
+    assert "SHA-256 OK" in res_val.stdout
+
+    res_val_toml = runner.invoke(cli_app, ["validate-corpus", "--path", str(out_dir / "corpus_manifest.lock.toml")])
+    assert res_val_toml.exit_code == 0
+    assert "OK: manifest pageground-corpus-v1" in res_val_toml.stdout
+
+    # 4. Tamper with an artifact -> `validate-corpus` fails closed with non-zero exit code
+    (out_dir / "pages.parquet").write_bytes(b"corrupt")
+    res_bad = runner.invoke(cli_app, ["validate-corpus", "--path", str(out_dir)])
+    assert res_bad.exit_code != 0
+    assert "sha256 mismatch" in res_bad.output
+
+    # 5. Invalid profile fails fast
+    res_bad_prof = runner.invoke(cli_app, ["build-corpus", "--profile", "mega", "--dry-run"])
+    assert res_bad_prof.exit_code != 0
+
+    # 6. Verify `build_manifest.json` JSON structure directly
+    bm = json.loads((out_dir / "build_manifest.json").read_text(encoding="utf-8"))
+    assert bm["profile"] == "smoke"
+    assert len(bm["input_manifest_sha256"]) == 64
+    assert len(bm["build_sha256"]) == 64
+    assert "pyarrow" in bm["tool_versions"]

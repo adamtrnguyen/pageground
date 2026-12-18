@@ -1,9 +1,10 @@
-"""Typer CLI for PageGround benchmark inspection, `.eval` reliability reports, Pareto export, and HF staging."""
+"""Typer CLI for PageGround benchmark inspection, reproducible corpus builds, `.eval` reports, and HF staging."""
 
 from __future__ import annotations
 
 import json
 from pathlib import Path
+from typing import Any
 
 import typer
 
@@ -15,84 +16,197 @@ from pageground_bench.report import (
     render_summary_markdown,
 )
 from pageground_bench.tasks import SUITES, default_bundle_path
-from pageground_core.corpus import CorpusSource, export_corpus_bundle, export_corpus_parquet
+from pageground_core.corpus import verify_built_corpus
 from pageground_core.reliability import ParetoPoint, pareto_frontier
-from pageground_core.schema import load_sample_bundle
-from pageground_core.sources import ArxivCcBySource, OpenStaxSource, PinnedDocsSource, PlannedTarget
+from pageground_core.schema import LicenseViolationError, load_sample_bundle
+from pageground_core.sources import (
+    ChecksumMismatchError,
+    CorpusBuildReceipt,
+    FetchBytesFn,
+    ManifestTarget,
+    OutputFormat,
+    ProfileKind,
+    build_corpus_from_manifest,
+    load_corpus_manifest,
+)
 
-app = typer.Typer(help="PageGround benchmark, Inspect `.eval` reliability, Pareto frontier, and HF staging CLI.")
+_PROFILES: dict[str, ProfileKind] = {"smoke": "smoke", "full": "full"}
+_FORMATS: dict[str, OutputFormat] = {"parquet": "parquet", "jsonl": "jsonl"}
 
 
-@app.command("list")
+def _parse_profile(raw: str) -> ProfileKind:
+    cleaned = raw.strip().lower()
+    if cleaned not in _PROFILES:
+        raise typer.BadParameter("must be one of: smoke, full", param_hint="--profile")
+    return _PROFILES[cleaned]
+
+
+def _parse_format(raw: str) -> OutputFormat:
+    cleaned = raw.strip().lower()
+    if cleaned not in _FORMATS:
+        raise typer.BadParameter("must be one of: parquet, jsonl", param_hint="--format")
+    return _FORMATS[cleaned]
+
+
+def _parse_source(raw: str) -> str:
+    cleaned = raw.strip().lower()
+    if cleaned not in {"openstax", "arxiv", "docs", "all"}:
+        raise typer.BadParameter("must be one of: openstax, arxiv, docs, all", param_hint="--source")
+    return cleaned
+
+
+def _run_validate_corpus(target: Path) -> None:
+    if target.is_dir() or target.name in {"build_manifest.json", "manifest.json"}:
+        report = verify_built_corpus(target)
+        licenses = ", ".join(report.licenses) if report.licenses else "none"
+        typer.echo(
+            f"OK: verified {report.format} corpus ({report.document_count} docs, "
+            f"{report.page_count} pages, {report.section_count} sections, {report.chunk_count} chunks; "
+            f"{len(report.verified_files)} files SHA-256 OK; licenses={licenses}; "
+            f"sha256={report.manifest_sha256[:12]})"
+        )
+        return
+    if target.suffix.lower() == ".toml":
+        manifest = load_corpus_manifest(target)
+        licenses = ", ".join(sorted({t.spdx_license for t in manifest.targets}))
+        typer.echo(
+            f"OK: manifest {manifest.manifest_id} has {len(manifest.targets)} SPDX-valid targets "
+            f"(licenses={licenses}; sha256={manifest.sha256[:12]})"
+        )
+        return
+    bundle = load_sample_bundle(target)
+    typer.echo(
+        f"OK: {len(bundle.documents)} open-license docs, {len(bundle.pages)} verbatim pages, {len(bundle.tasks)} tasks"
+    )
+
+
+def _echo_dry_run_plan(
+    manifest_id: str,
+    manifest_sha256: str,
+    profile: ProfileKind,
+    selected: tuple[ManifestTarget, ...],
+    *,
+    out_dir: Path,
+    cache_dir: Path,
+    output_format: OutputFormat,
+    build_index: bool,
+) -> None:
+    source_kinds = sorted({t.source_kind for t in selected})
+    typer.echo(
+        f"[DRY-RUN] manifest={manifest_id} (sha256={manifest_sha256[:12]}) "
+        f"profile={profile} {len(selected)} target(s) across {len(source_kinds)} source(s) "
+        f"-> {out_dir} ({output_format}, cache={cache_dir}):"
+    )
+    for tgt in selected:
+        lock_note = f" sha256={tgt.normalized_sha256[:12]}" if tgt.normalized_sha256 else ""
+        typer.echo(
+            f"  - [{tgt.source_kind}] {tgt.target_id} ({tgt.spdx_license}, tier={tgt.tier}{lock_note}): "
+            f"{tgt.title} -> {tgt.url}"
+        )
+    if build_index:
+        typer.echo("  [index] would build frozen LanceDB table at <out-dir>/index.lance (requires lancedb)")
+    else:
+        typer.echo("  [index] omitted (pass --build-index with optional lancedb extra to build LanceDB)")
+
+
+def _echo_build_receipt(receipt: CorpusBuildReceipt) -> None:
+    typer.echo(
+        f"Built {receipt.output_format} corpus ({receipt.manifest_id}, profile={receipt.profile}) "
+        f"in {receipt.out_dir}: {receipt.counts['documents']} docs, {receipt.counts['pages']} pages, "
+        f"{receipt.counts['sections']} sections, {receipt.counts['chunks']} chunks "
+        f"(cache hits={receipt.cache_hits}, misses={receipt.cache_misses}; "
+        f"build_sha256={receipt.build_sha256[:12]})"
+    )
+    typer.echo(f"Receipt: {receipt.build_manifest_path}")
+    if receipt.locked_manifest_path is not None:
+        typer.echo(f"Locked manifest: {receipt.locked_manifest_path}")
+    if receipt.lancedb_index.get("built"):
+        typer.echo(f"LanceDB index: {receipt.lancedb_index['db_path']} (fts={receipt.lancedb_index['fts_index']})")
+    else:
+        typer.echo(f"LanceDB index: {receipt.lancedb_index.get('reason', 'omitted')}")
+
+
+def _execute_build_corpus(
+    *,
+    profile: str,
+    manifest: Path | None,
+    source: str,
+    out_dir: Path,
+    cache_dir: Path,
+    limit: int | None,
+    output_format: str,
+    dry_run: bool,
+    lock_checksums: bool,
+    build_index: bool,
+    fetch_bytes: FetchBytesFn | None,
+    lancedb_module: Any | None,
+) -> None:
+    prof = _parse_profile(profile)
+    fmt = _parse_format(output_format)
+    src = _parse_source(source)
+
+    try:
+        loaded_manifest = load_corpus_manifest(manifest)
+        selected = loaded_manifest.select(profile=prof, source=src, limit=limit)
+    except (LicenseViolationError, ValueError, FileNotFoundError) as exc:
+        typer.echo(f"ERROR: {exc}", err=True)
+        raise typer.Exit(code=1) from exc
+
+    if dry_run:
+        _echo_dry_run_plan(
+            loaded_manifest.manifest_id,
+            loaded_manifest.sha256,
+            prof,
+            selected,
+            out_dir=out_dir,
+            cache_dir=cache_dir,
+            output_format=fmt,
+            build_index=build_index,
+        )
+        return
+
+    try:
+        receipt = build_corpus_from_manifest(
+            manifest=loaded_manifest,
+            profile=prof,
+            source=src,
+            limit=limit,
+            out_dir=out_dir,
+            cache_dir=cache_dir,
+            output_format=fmt,
+            build_index=build_index,
+            lock_checksums=lock_checksums,
+            fetch_bytes=fetch_bytes,
+            lancedb_module=lancedb_module,
+        )
+    except (LicenseViolationError, ChecksumMismatchError, ImportError, ValueError, FileNotFoundError) as exc:
+        typer.echo(f"ERROR: {exc}", err=True)
+        raise typer.Exit(code=1) from exc
+
+    _echo_build_receipt(receipt)
+
+
 def list_tasks() -> None:
     """List all registered Inspect AI tasks in `pageground_bench`."""
     for suite in SUITES:
         typer.echo(f"pageground_bench/{suite}")
 
 
-@app.command("validate-corpus")
 def validate_corpus(
-    path: Path | None = typer.Option(None, "--path", help="Corpus JSON bundle to license-check."),
-) -> None:
-    """Fail-closed SPDX open-license check over a corpus bundle."""
-    bundle = load_sample_bundle(path or default_bundle_path())
-    typer.echo(
-        f"OK: {len(bundle.documents)} open-license docs, {len(bundle.pages)} verbatim pages, {len(bundle.tasks)} tasks"
-    )
-
-
-def _select_corpus_sources(source: str, *, limit: int) -> tuple[list[CorpusSource], list[PlannedTarget]]:
-    key = source.strip().lower()
-    if key not in {"openstax", "arxiv", "docs", "all"}:
-        raise typer.BadParameter("must be one of: openstax, arxiv, docs, all", param_hint="--source")
-    selected: list[CorpusSource] = []
-    planned: list[PlannedTarget] = []
-    if key in {"openstax", "all"}:
-        src_books = OpenStaxSource(limit=limit)
-        selected.append(src_books)
-        planned.extend(src_books.planned_targets())
-    if key in {"arxiv", "all"}:
-        src_arxiv = ArxivCcBySource(limit=limit, max_results=max(limit * 4, 20))
-        selected.append(src_arxiv)
-        planned.extend(src_arxiv.planned_targets())
-    if key in {"docs", "all"}:
-        src_docs = PinnedDocsSource(limit=limit)
-        selected.append(src_docs)
-        planned.extend(src_docs.planned_targets())
-    return selected, planned
-
-
-@app.command("build-corpus")
-def build_corpus(
-    source: str = typer.Option("all", "--source", help="Open-license source: openstax, arxiv, docs, or all."),
-    out_dir: Path = typer.Option(Path("corpus_out"), "--out-dir", help="Output directory for corpus tables."),
-    limit: int = typer.Option(5, "--limit", min=1, help="Maximum documents per source."),
-    output_format: str = typer.Option("parquet", "--format", help="Export format: parquet or jsonl."),
-    dry_run: bool = typer.Option(
-        True,
-        "--dry-run/--no-dry-run",
-        help="Print planned open-license targets without hitting the network (default: dry-run).",
+    path: Path | None = typer.Option(
+        None,
+        "--path",
+        help="Built corpus directory, `build_manifest.json`, `manifest.toml`, or JSON sample bundle to verify.",
     ),
 ) -> None:
-    """Build an open-license `pageground-corpus` bundle (dry-run by default)."""
-    fmt = output_format.strip().lower()
-    if fmt not in {"parquet", "jsonl"}:
-        raise typer.BadParameter("must be one of: parquet, jsonl", param_hint="--format")
-    sources, planned = _select_corpus_sources(source, limit=limit)
-    if dry_run:
-        typer.echo(f"[DRY-RUN] {len(planned)} planned target(s) across {len(sources)} source(s) -> {out_dir} ({fmt}):")
-        for tgt in planned:
-            typer.echo(f"  - [{tgt.source}] {tgt.target_id} ({tgt.license}): {tgt.title} -> {tgt.url}")
-        return
-    counts = export_corpus_parquet(sources, out_dir) if fmt == "parquet" else export_corpus_bundle(sources, out_dir)
-    typer.echo(
-        f"Built {fmt} corpus in {out_dir}: "
-        f"{counts['documents']} docs, {counts['pages']} pages, "
-        f"{counts['sections']} sections, {counts['chunks']} chunks"
-    )
+    """Fail-closed SPDX open-license and SHA-256 checksum verification over a corpus bundle, build, or manifest."""
+    try:
+        _run_validate_corpus(path or default_bundle_path())
+    except (LicenseViolationError, ChecksumMismatchError, ValueError, FileNotFoundError) as exc:
+        typer.echo(f"ERROR: {exc}", err=True)
+        raise typer.Exit(code=1) from exc
 
 
-@app.command("summary")
 def cmd_summary(
     log_path: Path = typer.Argument(..., help="Path to an Inspect AI `.eval` log file."),
     scorer: str | None = typer.Option(None, "--scorer", help="Explicit scorer key (defaults to first scorer)."),
@@ -107,7 +221,6 @@ def cmd_summary(
     typer.echo(render_summary_markdown(report))
 
 
-@app.command("compare")
 def cmd_compare(
     baseline: Path = typer.Argument(..., help="Baseline `.eval` log path (A)."),
     candidate: Path = typer.Argument(..., help="Candidate `.eval` log path (B)."),
@@ -132,7 +245,6 @@ def cmd_compare(
     typer.echo(render_compare_markdown(diff))
 
 
-@app.command("pareto")
 def compute_pareto(
     points_json: Path = typer.Argument(..., help="JSON list of {label, cost_x, quality_y, stage} points."),
     as_json: bool = typer.Option(False, "--json", help="Emit machine-readable JSON instead of Markdown."),
@@ -158,7 +270,6 @@ def compute_pareto(
     typer.echo(render_pareto_markdown(frontier))
 
 
-@app.command("publish-hf")
 def publish_hf(
     namespace: str = typer.Option("adamtrnguyen", "--namespace", help="Target Hugging Face user or org."),
     apply: bool = typer.Option(False, "--apply", help="Create/upload repos on HF Hub (defaults to local dry-run)."),
@@ -168,6 +279,90 @@ def publish_hf(
     lines = publish_hf_artifacts(repo_root or Path.cwd(), namespace=namespace, apply=apply)
     for line in lines:
         typer.echo(line)
+
+
+def create_app(
+    *,
+    fetch_bytes: FetchBytesFn | None = None,
+    lancedb_module: Any | None = None,
+) -> typer.Typer:
+    """Create the `pageground-bench` Typer CLI with optional injectable fetcher/LanceDB for offline tests."""
+    cli = typer.Typer(
+        help="PageGround benchmark, reproducible corpus builder, Inspect `.eval` reliability, and HF staging CLI."
+    )
+    cli.command("list")(list_tasks)
+    cli.command("validate-corpus")(validate_corpus)
+    cli.command("summary")(cmd_summary)
+    cli.command("compare")(cmd_compare)
+    cli.command("pareto")(compute_pareto)
+    cli.command("publish-hf")(publish_hf)
+
+    @cli.command("build-corpus")
+    def build_corpus(
+        profile: str = typer.Option("full", "--profile", help="Target profile: smoke (fast subset) or full."),
+        manifest: Path | None = typer.Option(
+            None,
+            "--manifest",
+            help="Path to a pinned TOML corpus manifest (defaults to bundled `manifest.toml`).",
+        ),
+        source: str = typer.Option(
+            "all",
+            "--source",
+            help="Open-license source filter: openstax, arxiv, docs, or all.",
+        ),
+        out_dir: Path = typer.Option(
+            Path("build/pageground-corpus"),
+            "--out-dir",
+            help="Output directory for corpus tables and `build_manifest.json`.",
+        ),
+        cache_dir: Path = typer.Option(
+            Path(".cache/pageground-corpus"),
+            "--cache-dir",
+            help="Local download cache directory with SHA-256 verification.",
+        ),
+        limit: int | None = typer.Option(
+            None,
+            "--limit",
+            min=1,
+            help="Optional maximum number of documents per source (defaults to all targets in profile).",
+        ),
+        output_format: str = typer.Option("parquet", "--format", help="Export format: parquet or jsonl."),
+        dry_run: bool = typer.Option(
+            True,
+            "--dry-run/--no-dry-run",
+            help="Print planned open-license targets without hitting the network (default: dry-run).",
+        ),
+        lock_checksums: bool = typer.Option(
+            False,
+            "--lock-checksums",
+            help="Emit `<out-dir>/corpus_manifest.lock.toml` with verified SHA-256 checksums for fetched targets.",
+        ),
+        build_index: bool = typer.Option(
+            False,
+            "--build-index",
+            help="Build an optional frozen LanceDB table at `<out-dir>/index.lance` (requires `lancedb` extra).",
+        ),
+    ) -> None:
+        """Build a reproducible open-license `pageground-corpus` bundle (dry-run by default)."""
+        _execute_build_corpus(
+            profile=profile,
+            manifest=manifest,
+            source=source,
+            out_dir=out_dir,
+            cache_dir=cache_dir,
+            limit=limit,
+            output_format=output_format,
+            dry_run=dry_run,
+            lock_checksums=lock_checksums,
+            build_index=build_index,
+            fetch_bytes=fetch_bytes,
+            lancedb_module=lancedb_module,
+        )
+
+    return cli
+
+
+app = create_app()
 
 
 def main() -> None:

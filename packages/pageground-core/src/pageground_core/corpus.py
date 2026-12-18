@@ -3,13 +3,15 @@
 from __future__ import annotations
 
 import hashlib
+import importlib
 import json
 import re
 from abc import ABC, abstractmethod
 from collections import Counter
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import asdict, dataclass
 from pathlib import Path
+from typing import Any
 
 from pageground_core.schema import (
     BenchTask,
@@ -141,13 +143,33 @@ def _collect_corpus_tables(
                 )
             sections.extend(asdict(sec) for sec in doc_sections)
 
+    docs.sort(key=lambda r: str(r["document_id"]))
+    pages.sort(key=lambda r: (str(r["document_id"]), int(str(r["pdf_page"]))))
+    sections.sort(
+        key=lambda r: (
+            str(r["document_id"]),
+            str(r["anchor"]),
+            int(str(r["level"])),
+            str(r["heading"]),
+        )
+    )
+    chunks.sort(
+        key=lambda r: (
+            str(r["document_id"]),
+            int(str(r["pdf_page"])) if r["pdf_page"] is not None else 0,
+            str(r["anchor"] or ""),
+            str(r["chunk_id"]),
+        )
+    )
+    ordered_sources = sorted(dict.fromkeys(source_names))
+
     tables = {
         "documents": docs,
         "pages": pages,
         "sections": sections,
         "chunks": chunks,
     }
-    return tables, dict(sorted(license_counts.items())), source_names
+    return tables, dict(sorted(license_counts.items())), ordered_sources
 
 
 def export_corpus_bundle(
@@ -253,3 +275,209 @@ def export_corpus_parquet(
     manifest = {**manifest_body, "manifest_sha256": manifest_digest}
     (out_dir / "manifest.json").write_text(json.dumps(manifest, indent=2, sort_keys=True) + "\n", encoding="utf-8")
     return counts
+
+
+@dataclass(frozen=True)
+class CorpusValidationReport:
+    """Result of fail-closed checksum and SPDX verification over a built corpus directory or manifest."""
+
+    manifest_path: Path
+    format: str
+    document_count: int
+    page_count: int
+    section_count: int
+    chunk_count: int
+    verified_files: tuple[str, ...]
+    licenses: tuple[str, ...]
+    manifest_sha256: str
+
+
+def build_lancedb_index(
+    parquet_dir: Path,
+    db_path: Path,
+    *,
+    lancedb_module: Any | None = None,
+) -> dict[str, object]:
+    """Build a frozen LanceDB snapshot (`documents`, `pages`, `toc`, `chunks` + FTS) from Parquet tables."""
+    try:
+        import pyarrow.parquet as pq
+    except ImportError as exc:  # pragma: no cover - installed in parquet/ingest/dev extras
+        raise ImportError("Install `pageground-core[parquet]` or `pageground-core[ingest]` to read Parquet.") from exc
+
+    lancedb = lancedb_module
+    if lancedb is None:
+        try:
+            lancedb = importlib.import_module("lancedb")
+        except ImportError as exc:
+            raise ImportError(
+                "LanceDB is not installed. Run `uv sync --extra lancedb` (or omit `--build-index`)."
+            ) from exc
+
+    docs_rows = pq.read_table(parquet_dir / "documents.parquet").to_pylist()
+    pages_rows = pq.read_table(parquet_dir / "pages.parquet").to_pylist()
+    sections_rows = pq.read_table(parquet_dir / "sections.parquet").to_pylist()
+    chunks_rows = pq.read_table(parquet_dir / "chunks.parquet").to_pylist()
+
+    titles_by_doc = {str(row["document_id"]): str(row["title"]) for row in docs_rows}
+    corpus_by_doc = {str(row["document_id"]): str(row["corpus"]) for row in docs_rows}
+    printed_by_page = {(str(row["document_id"]), int(row["pdf_page"])): row.get("printed_page") for row in pages_rows}
+
+    enriched_pages = [
+        {
+            "document_id": str(row["document_id"]),
+            "corpus": corpus_by_doc.get(str(row["document_id"]), "docs"),
+            "title": titles_by_doc.get(str(row["document_id"]), str(row["document_id"])),
+            "pdf_page": int(row["pdf_page"]),
+            "printed_page": row.get("printed_page") or "",
+            "text": str(row["text"]),
+        }
+        for row in pages_rows
+    ]
+    toc_rows = [
+        {
+            "document_id": str(row["document_id"]),
+            "title": str(row["heading"]),
+            "pdf_page": idx,
+            "printed_page": f"#{row['anchor']}",
+            "level": int(row["level"]),
+        }
+        for idx, row in enumerate(sections_rows, start=1)
+    ]
+    enriched_chunks = [
+        {
+            "chunk_id": str(row["chunk_id"]),
+            "document_id": str(row["document_id"]),
+            "title": titles_by_doc.get(str(row["document_id"]), str(row["document_id"])),
+            "corpus": str(row["corpus"]),
+            "pdf_page": int(row["pdf_page"]) if row.get("pdf_page") is not None else 0,
+            "printed_page": (
+                printed_by_page.get((str(row["document_id"]), int(row["pdf_page"]))) or ""
+                if row.get("pdf_page") is not None
+                else ""
+            ),
+            "anchor": row.get("anchor") or "",
+            "text": str(row["text"]),
+        }
+        for row in chunks_rows
+    ]
+
+    db_path.parent.mkdir(parents=True, exist_ok=True)
+    db = lancedb.connect(str(db_path))
+    table_counts: dict[str, int] = {}
+    for tbl_name, rows in (
+        ("documents", docs_rows),
+        ("pages", enriched_pages),
+        ("toc", toc_rows),
+        ("chunks", enriched_chunks),
+    ):
+        if rows:
+            db.create_table(tbl_name, data=rows, mode="overwrite")
+        table_counts[tbl_name] = len(rows)
+
+    fts_built = False
+    if enriched_chunks:
+        chunks_tbl = db.open_table("chunks")
+        chunks_tbl.create_fts_index("text", replace=True)
+        fts_built = True
+
+    return {
+        "built": True,
+        "db_path": str(db_path),
+        "tables": table_counts,
+        "fts_index": fts_built,
+    }
+
+
+def _verify_document_table_licenses(corpus_dir: Path, fmt: str) -> None:
+    if fmt == "parquet":
+        docs_pq = corpus_dir / "documents.parquet"
+        if not docs_pq.is_file():
+            raise FileNotFoundError(f"missing documents table: {docs_pq}")
+        import pyarrow.parquet as pq
+
+        for row in pq.read_table(docs_pq).to_pylist():
+            validate_open_license(str(row.get("license") or ""), document_id=str(row.get("document_id") or ""))
+    elif fmt == "jsonl":
+        docs_jsonl = corpus_dir / "documents.jsonl"
+        if not docs_jsonl.is_file():
+            raise FileNotFoundError(f"missing documents table: {docs_jsonl}")
+        for line in docs_jsonl.read_text(encoding="utf-8").splitlines():
+            if not line.strip():
+                continue
+            row = json.loads(line)
+            validate_open_license(str(row.get("license") or ""), document_id=str(row.get("document_id") or ""))
+
+
+def _resolve_manifest_path(path: Path) -> tuple[Path, Path]:
+    if not path.is_dir():
+        return path, path.parent
+    candidates = (path / "build_manifest.json", path / "manifest.json")
+    found = next((p for p in candidates if p.is_file()), None)
+    if found is None:
+        raise FileNotFoundError(f"no build_manifest.json or manifest.json found in {path}")
+    return found, path
+
+
+def _verify_manifest_files(corpus_dir: Path, manifest_path: Path, raw_files: object) -> list[str]:
+    if not isinstance(raw_files, Mapping) or not raw_files:
+        raise ValueError(f"{manifest_path}: missing non-empty 'files' checksum table")
+    verified_files: list[str] = []
+    for filename, meta in sorted(raw_files.items()):
+        if not isinstance(meta, Mapping):
+            raise ValueError(f"{manifest_path}: invalid file entry for {filename!r}")
+        file_path = corpus_dir / str(filename)
+        if not file_path.is_file():
+            raise FileNotFoundError(f"{manifest_path}: missing corpus artifact {file_path}")
+        payload = file_path.read_bytes()
+        actual_sha = hashlib.sha256(payload).hexdigest()
+        want_sha = str(meta.get("sha256") or "").strip().lower()
+        want_bytes = meta.get("bytes")
+        if actual_sha != want_sha:
+            raise ValueError(f"{file_path}: sha256 mismatch (expected {want_sha}, got {actual_sha})")
+        if isinstance(want_bytes, int) and len(payload) != want_bytes:
+            raise ValueError(f"{file_path}: byte size mismatch (expected {want_bytes}, got {len(payload)})")
+        verified_files.append(str(filename))
+    return verified_files
+
+
+def verify_built_corpus(path: Path) -> CorpusValidationReport:
+    """Fail-closed verify SHA-256 checksums, manifest integrity, and SPDX licenses of a built corpus."""
+    manifest_path, corpus_dir = _resolve_manifest_path(path)
+    raw = json.loads(manifest_path.read_text(encoding="utf-8"))
+    if not isinstance(raw, Mapping):
+        raise ValueError(f"{manifest_path}: manifest must be a JSON object")
+
+    digest_key = "build_sha256" if "build_sha256" in raw else "manifest_sha256"
+    recorded_digest = str(raw.get(digest_key) or "").strip().lower()
+    if not recorded_digest:
+        raise ValueError(f"{manifest_path}: missing {digest_key}")
+    body = {k: v for k, v in raw.items() if k != digest_key}
+    expected_digest = hashlib.sha256(json.dumps(body, sort_keys=True).encode("utf-8")).hexdigest()
+    if recorded_digest != expected_digest:
+        raise ValueError(
+            f"{manifest_path}: {digest_key} mismatch (recorded={recorded_digest}, computed={expected_digest})"
+        )
+
+    verified_files = _verify_manifest_files(corpus_dir, manifest_path, raw.get("files"))
+
+    raw_licenses = raw.get("license_counts")
+    licenses = (
+        [validate_open_license(str(lic)) for lic in sorted(raw_licenses)] if isinstance(raw_licenses, Mapping) else []
+    )
+
+    fmt = str(raw.get("format") or "parquet").strip().lower()
+    _verify_document_table_licenses(corpus_dir, fmt)
+
+    raw_counts = raw.get("counts")
+    counts = raw_counts if isinstance(raw_counts, Mapping) else {}
+    return CorpusValidationReport(
+        manifest_path=manifest_path,
+        format=fmt,
+        document_count=int(counts.get("documents", 0)),
+        page_count=int(counts.get("pages", 0)),
+        section_count=int(counts.get("sections", 0)),
+        chunk_count=int(counts.get("chunks", 0)),
+        verified_files=tuple(verified_files),
+        licenses=tuple(licenses),
+        manifest_sha256=recorded_digest,
+    )
