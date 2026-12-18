@@ -6,7 +6,7 @@ colorTo: indigo
 sdk: static
 pinned: false
 license: apache-2.0
-short_description: Alpha tiered write-through provenance RAG OpenEnv & Pareto tracker
+short_description: Page-grounded agentic RAG OpenEnv & Pareto tracker (alpha)
 tags:
   - openenv
   - rlvr
