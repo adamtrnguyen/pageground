@@ -149,7 +149,6 @@ def _extract_section_blocks(root: Any) -> list[tuple[str, str, int, str]]:
     if not headings:
         return []
 
-    heading_set = set(headings)
     seen_anchors: dict[str, int] = {}
     blocks: list[tuple[str, str, int, str]] = []
 
@@ -169,14 +168,13 @@ def _extract_section_blocks(root: Any) -> list[tuple[str, str, int, str]]:
         heading_meta.append((anchor, title or anchor, level))
 
     for node in root.descendants:
-        if id(node) in heading_index:
-            active_idx = heading_index[id(node)]
+        node_id = id(node)
+        if node_id in heading_index:
+            active_idx = heading_index[node_id]
             continue
-        if not isinstance(node, NavigableString):
+        if active_idx < 0 or not isinstance(node, NavigableString):
             continue
-        if any(parent in heading_set for parent in node.parents):
-            continue
-        if active_idx < 0:
+        if any(id(parent) in heading_index for parent in node.parents):
             continue
         piece = " ".join(str(node).split())
         if piece:

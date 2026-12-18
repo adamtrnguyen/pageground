@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+import time
 from pathlib import Path
 from typing import Any
 
@@ -22,6 +23,7 @@ from pageground_core.sources import (
     ManifestTarget,
     build_corpus_from_manifest,
     load_corpus_manifest,
+    parse_html_sections,
 )
 
 _ARXIV_VERSION_RE = re.compile(r"v\d+$")
@@ -394,3 +396,34 @@ def test_cli_build_corpus_profiles_execute_and_validate_corpus(tmp_path: Path) -
     assert len(bm["input_manifest_sha256"]) == 64
     assert len(bm["build_sha256"]) == 64
     assert "pyarrow" in bm["tool_versions"]
+
+
+def test_parse_html_sections_large_rfc_scale_avoids_quadratic_tag_hashing() -> None:
+    # Regression test for O(N^2) bs4.Tag set membership on large (~300 KB, 250-heading) RFC-like HTML.
+    paragraph = (
+        "<p>HTTP semantics define stateless request and response framing with deterministic header "
+        "field validation, caching directives, content negotiation, and conditional requests across "
+        "intermediaries and origin servers.</p>"
+    )
+    sections_html = "".join(
+        f"<section id='section-{i}'>"
+        f"<h2><a class='selfRef' href='#section-{i}'>{i}.</a> "
+        f"<a class='selfRef' href='#name-sec-{i}'>Specification Section {i}</a></h2>"
+        f"{paragraph * 5}"
+        f"</section>"
+        for i in range(1, 251)
+    )
+    large_html = f"<!doctype html><html><body><main><div id='rfc-body'>{sections_html}</div></main></body></html>"
+    assert len(large_html) > 250_000
+
+    t0 = time.perf_counter()
+    parsed = parse_html_sections(large_html, document_id="synthetic-rfc-large")
+    elapsed = time.perf_counter() - t0
+
+    assert elapsed < 2.0, f"parse_html_sections took {elapsed:.2f}s (expected < 2.0s)"
+    assert len(parsed.sections) == 250
+    assert len(parsed.pages) == 250
+    assert parsed.sections[0].anchor == "section-1"
+    assert parsed.sections[249].anchor == "section-250"
+    assert "stateless request" in parsed.sections[0].text
+    assert "Specification Section 1" not in parsed.sections[0].text
