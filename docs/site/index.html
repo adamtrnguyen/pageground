@@ -3,12 +3,15 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>PageGround — Agentic RAG Pareto Frontier</title>
+  <title>PageGround — OpenEnv & Agentic RAG Pareto Frontier</title>
   <style>
     :root { color-scheme: dark; --bg: #0e1116; --fg: #e6edf3; --muted: #8b949e; --card: #161b22; --border: #30363d; --accent: #58a6ff; }
     body { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; background: var(--bg); color: var(--fg); max-width: 960px; margin: 2rem auto; padding: 0 1.25rem; line-height: 1.55; }
     h1, h2 { font-weight: 600; }
+    a { color: var(--accent); text-decoration: none; }
+    a:hover { text-decoration: underline; }
     .card { background: var(--card); border: 1px solid var(--border); border-radius: 8px; padding: 1.25rem; margin: 1.25rem 0; }
+    pre { background: #0b0e14; border: 1px solid var(--border); border-radius: 6px; padding: 0.75rem 1rem; overflow-x: auto; }
     code { color: var(--accent); }
     table { width: 100%; border-collapse: collapse; margin-top: 0.75rem; font-size: 0.9rem; }
     th, td { border-bottom: 1px solid var(--border); padding: 0.5rem; text-align: left; }
@@ -16,17 +19,31 @@
   </style>
 </head>
 <body>
-  <h1>PageGround</h1>
-  <p class="muted">Closing the small-model &rarr; frontier (Opus / Neon) gap on provenance-verified agentic RAG.</p>
+  <h1>PageGround <span class="muted">v0.1.0-alpha</span></h1>
+  <p class="muted">Closing the small-model &rarr; frontier (Opus / Neon) gap on page-grounded agentic RAG.</p>
+
+  <div class="card">
+    <h2>Artifacts &amp; OpenEnv Container</h2>
+    <ul>
+      <li><strong>GitHub:</strong> <a href="https://github.com/adamtrnguyen/pageground">adamtrnguyen/pageground</a></li>
+      <li><strong>Open Corpus:</strong> <a href="https://huggingface.co/datasets/adamtrnguyen/pageground-corpus">datasets/adamtrnguyen/pageground-corpus</a></li>
+      <li><strong>Benchmark:</strong> <a href="https://huggingface.co/datasets/adamtrnguyen/pageground-bench">datasets/adamtrnguyen/pageground-bench</a></li>
+      <li><strong>OpenEnv Container (GHCR):</strong> <code>ghcr.io/adamtrnguyen/pageground-env:main</code></li>
+    </ul>
+    <pre><code>docker run --rm -p 7860:7860 ghcr.io/adamtrnguyen/pageground-env:main
+# HPC / Slurm (Apptainer):
+apptainer pull docker://ghcr.io/adamtrnguyen/pageground-env:main</code></pre>
+  </div>
+
   <div class="card">
     <h2>Pareto Frontier Status</h2>
-    <p>Populated automatically from <code>pageground-bench pareto</code> JSON exports with Wilson 95% CIs, Clopper&ndash;Pearson <code>U95</code> safety bounds, <code>pass^k</code> repeatability, and vLLM serving latency/cost.</p>
+    <p>Populated from <code>pageground-bench pareto</code> JSON exports with Wilson 95% CIs, Clopper&ndash;Pearson <code>U95</code> safety bounds, <code>pass^k</code> repeatability, and vLLM serving latency/cost.</p>
     <table>
       <thead>
         <tr><th>Model / Arm</th><th>Stage</th><th>Provenance Score</th><th>pass^3</th><th>FPR@95%TPR</th><th>$/1k Queries</th><th>p95 Lat (s)</th></tr>
       </thead>
       <tbody>
-        <tr><td colspan="7" class="muted">Baseline sweep pending &mdash; run <code>inspect eval pageground_bench/syntopical</code> + <code>pageground-bench pareto</code>.</td></tr>
+        <tr><td colspan="7" class="muted">Alpha scaffold reserved &mdash; full OpenStax/arXiv/docs corpus &amp; Opus/Neon vs. small-model baseline sweeps next.</td></tr>
       </tbody>
     </table>
   </div>

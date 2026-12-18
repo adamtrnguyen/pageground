@@ -15,6 +15,7 @@ from pageground_core.schema import CorpusBundle, load_sample_bundle, validate_op
 RepoType = Literal["dataset", "space", "model"]
 
 _SPACE_COPY_FILES: tuple[tuple[str, str], ...] = (
+    ("docs/site/index.html", "index.html"),
     ("docker/Dockerfile.env", "Dockerfile"),
     ("pyproject.toml", "pyproject.toml"),
     ("uv.lock", "uv.lock"),
@@ -61,7 +62,7 @@ def plan_hf_targets(repo_root: Path, *, namespace: str) -> tuple[HfPublishTarget
             repo_type="space",
             card_path=repo_root / "hf" / "openenv" / "README.md",
             kind="openenv",
-            space_sdk="docker",
+            space_sdk="static",
         ),
     )
 
