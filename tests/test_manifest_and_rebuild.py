@@ -18,6 +18,7 @@ from pageground_bench.cli import create_app
 from pageground_core.corpus import verify_built_corpus
 from pageground_core.schema import ALLOWED_OPEN_LICENSES, LicenseViolationError
 from pageground_core.sources import (
+    DEFAULT_OPENSTAX_CATALOG,
     ChecksumMismatchError,
     DownloadCache,
     ManifestTarget,
@@ -134,6 +135,11 @@ def test_bundled_manifest_profiles_version_pins_and_spdx_gate(tmp_path: Path) ->
         if target.source_kind == "arxiv":
             assert _ARXIV_VERSION_RE.search(target.target_id), f"missing version pin: {target.target_id}"
             assert _ARXIV_VERSION_RE.search(target.version), f"missing version field: {target.version}"
+
+    # OpenStax catalog and manifest.toml stay in lockstep with zero stale URLs
+    manifest_openstax = [(t.target_id, t.url) for t in full if t.source_kind == "openstax"]
+    catalog_openstax = [(e.document_id, e.pdf_url) for e in DEFAULT_OPENSTAX_CATALOG]
+    assert manifest_openstax == catalog_openstax
 
     # Fail closed on non-allowlisted SPDX license in custom manifest
     bad_license_toml = tmp_path / "bad_license.toml"

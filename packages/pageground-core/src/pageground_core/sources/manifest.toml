@@ -31,7 +31,7 @@ corpus = "books"
 title = "Introductory Statistics 2e"
 spdx_license = "CC-BY-4.0"
 tier = "full"
-url = "https://assets.openstax.org/oscms-prodcms/media/documents/IntroductoryStatistics2e-WEB.pdf"
+url = "https://assets.openstax.org/oscms-prodcms/media/documents/introductory-statistics-2e_-_WEB.pdf"
 source_url = "https://openstax.org/details/books/introductory-statistics-2e"
 year = 2023
 version = "2e"
@@ -44,36 +44,36 @@ corpus = "books"
 title = "University Physics Volume 1"
 spdx_license = "CC-BY-4.0"
 tier = "full"
-url = "https://assets.openstax.org/oscms-prodcms/media/documents/UniversityPhysicsVolume1-WEB.pdf"
+url = "https://assets.openstax.org/oscms-prodcms/media/documents/university-physics-volume-1_-_WEB.pdf"
 source_url = "https://openstax.org/details/books/university-physics-volume-1"
 year = 2016
 version = "1e"
 sha256 = ""
 
 [[targets]]
-target_id = "openstax-principles-of-economics-3e"
+target_id = "openstax-principles-data-science"
 source_kind = "openstax"
 corpus = "books"
-title = "Principles of Economics 3e"
+title = "Principles of Data Science"
 spdx_license = "CC-BY-4.0"
 tier = "full"
-url = "https://assets.openstax.org/oscms-prodcms/media/documents/PrinciplesofEconomics3e-WEB.pdf"
-source_url = "https://openstax.org/details/books/principles-economics-3e"
-year = 2022
-version = "3e"
+url = "https://assets.openstax.org/oscms-prodcms/media/documents/Principles-of-Data-Science-WEB.pdf"
+source_url = "https://openstax.org/details/books/principles-data-science"
+year = 2024
+version = "1e"
 sha256 = ""
 
 [[targets]]
-target_id = "openstax-precalculus-2e"
+target_id = "openstax-introduction-python-programming"
 source_kind = "openstax"
 corpus = "books"
-title = "Precalculus 2e"
+title = "Introduction to Python Programming"
 spdx_license = "CC-BY-4.0"
 tier = "full"
-url = "https://assets.openstax.org/oscms-prodcms/media/documents/Precalculus2e-WEB.pdf"
-source_url = "https://openstax.org/details/books/precalculus-2e"
-year = 2021
-version = "2e"
+url = "https://assets.openstax.org/oscms-prodcms/media/documents/Introduction_to_Python_Programming-WEB.pdf"
+source_url = "https://openstax.org/details/books/introduction-python-programming"
+year = 2024
+version = "1e"
 sha256 = ""
 
 # ---------------------------------------------------------------------------
