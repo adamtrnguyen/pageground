@@ -20,11 +20,13 @@ from pageground_core.schema import ALLOWED_OPEN_LICENSES, LicenseViolationError
 from pageground_core.sources import (
     DEFAULT_OPENSTAX_CATALOG,
     ChecksumMismatchError,
+    CorpusManifest,
     DownloadCache,
     ManifestTarget,
     build_corpus_from_manifest,
     load_corpus_manifest,
     parse_html_sections,
+    render_locked_manifest_toml,
 )
 
 _ARXIV_VERSION_RE = re.compile(r"v\d+$")
@@ -117,6 +119,34 @@ def _fake_fetcher_factory() -> tuple[Any, list[str]]:
     return fetch, calls
 
 
+def _unlocked_manifest_for_offline_fakes() -> CorpusManifest:
+    """Copy the bundled manifest with empty `sha256` fields so offline synthetic fixtures can exercise builds."""
+    base = load_corpus_manifest()
+    unlocked_targets = tuple(
+        ManifestTarget(
+            target_id=t.target_id,
+            source_kind=t.source_kind,
+            corpus=t.corpus,
+            title=t.title,
+            spdx_license=t.spdx_license,
+            tier=t.tier,
+            url=t.url,
+            source_url=t.source_url,
+            year=t.year,
+            version=t.version,
+            sha256="",
+        )
+        for t in base.targets
+    )
+    return CorpusManifest(
+        schema_version=base.schema_version,
+        manifest_id=base.manifest_id,
+        description=base.description,
+        targets=unlocked_targets,
+        sha256=base.sha256,
+    )
+
+
 def test_bundled_manifest_profiles_version_pins_and_spdx_gate(tmp_path: Path) -> None:
     manifest = load_corpus_manifest()
     assert manifest.schema_version == "1"
@@ -140,6 +170,13 @@ def test_bundled_manifest_profiles_version_pins_and_spdx_gate(tmp_path: Path) ->
     manifest_openstax = [(t.target_id, t.url) for t in full if t.source_kind == "openstax"]
     catalog_openstax = [(e.document_id, e.pdf_url) for e in DEFAULT_OPENSTAX_CATALOG]
     assert manifest_openstax == catalog_openstax
+
+    # 12 immutable targets (5 OpenStax + 5 arXiv + 2 IETF RFCs) carry pinned SHA-256 digests;
+    # 2 Sphinx/ReadTheDocs HTML targets stay unlocked so upstream chrome tweaks do not break builds.
+    pinned_ids = {t.target_id for t in full if len(t.normalized_sha256) == 64}
+    unlocked_ids = {t.target_id for t in full if not t.normalized_sha256}
+    assert len(pinned_ids) == 12
+    assert unlocked_ids == {"pytorch-2.6-cuda-semantics", "ray-2.43.0-serve-architecture"}
 
     # Fail closed on non-allowlisted SPDX license in custom manifest
     bad_license_toml = tmp_path / "bad_license.toml"
@@ -254,7 +291,20 @@ def test_deterministic_parquet_rebuild_cache_reuse_lock_and_lancedb_index(tmp_pa
     out_1 = tmp_path / "build_1"
     out_2 = tmp_path / "build_2"
 
+    # Bundled pinned manifest must fail closed against synthetic mismatched bytes.
+    with pytest.raises(ChecksumMismatchError, match="fetched target"):
+        build_corpus_from_manifest(
+            profile="smoke",
+            out_dir=tmp_path / "should_fail",
+            cache_dir=tmp_path / "should_fail_cache",
+            output_format="parquet",
+            fetch_bytes=fetch,
+        )
+    calls.clear()
+
+    offline_manifest = _unlocked_manifest_for_offline_fakes()
     r1 = build_corpus_from_manifest(
+        manifest=offline_manifest,
         profile="smoke",
         out_dir=out_1,
         cache_dir=cache_dir,
@@ -273,6 +323,7 @@ def test_deterministic_parquet_rebuild_cache_reuse_lock_and_lancedb_index(tmp_pa
 
     # Second build reuses cache (0 new fetches!) and produces byte-identical Parquet + build_manifest.json
     r2 = build_corpus_from_manifest(
+        manifest=offline_manifest,
         profile="smoke",
         out_dir=out_2,
         cache_dir=cache_dir,
@@ -353,12 +404,19 @@ def test_cli_build_corpus_profiles_execute_and_validate_corpus(tmp_path: Path) -
     assert len(calls) == 0
 
     # 2. Execute smoke build via CLI with fake fetcher + checksum locking
+    offline_manifest_path = tmp_path / "offline_manifest.toml"
+    offline_manifest_path.write_text(
+        render_locked_manifest_toml(_unlocked_manifest_for_offline_fakes(), {}),
+        encoding="utf-8",
+    )
     out_dir = tmp_path / "smoke_out"
     cache_dir = tmp_path / "smoke_cache"
     res_exec = runner.invoke(
         cli_app,
         [
             "build-corpus",
+            "--manifest",
+            str(offline_manifest_path),
             "--profile",
             "smoke",
             "--out-dir",

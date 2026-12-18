@@ -1,7 +1,9 @@
 # Pinned, versioned open-license corpus manifest for `pageground-corpus`.
 # Every target is strictly validated at load and build time against `ALLOWED_OPEN_LICENSES`.
-# Set `sha256` (lowercase 64-char hex) to lock any target fail-closed against upstream drift,
-# or pass `--lock-checksums` to `pageground-bench build-corpus` to emit a checksum-locked copy.
+# All 12 immutable binary/RFC artifacts (5 OpenStax PDFs, 5 version-pinned arXiv PDFs, 2 IETF RFCs)
+# carry verified SHA-256 checksums enforced fail-closed on download and cache hit.
+# The 2 Sphinx/ReadTheDocs HTML docs leave `sha256 = ""` because those hosts occasionally update
+# site chrome/analytics; pass `--lock-checksums` to `pageground-bench build-corpus` to lock all 14.
 
 schema_version = "1"
 manifest_id = "pageground-corpus-v1"
@@ -22,7 +24,7 @@ url = "https://assets.openstax.org/oscms-prodcms/media/documents/CalculusVolume1
 source_url = "https://openstax.org/details/books/calculus-volume-1"
 year = 2016
 version = "1e-OP"
-sha256 = ""
+sha256 = "202c86537285adf7e5abeb64057c39ee7333ad8c8473b6dd6a9ddf3e72443286"
 
 [[targets]]
 target_id = "openstax-introductory-statistics-2e"
@@ -35,7 +37,7 @@ url = "https://assets.openstax.org/oscms-prodcms/media/documents/introductory-st
 source_url = "https://openstax.org/details/books/introductory-statistics-2e"
 year = 2023
 version = "2e"
-sha256 = ""
+sha256 = "a79a953b75e570030c74ea6f700b8bd70f41dc8c01bf4e9618e6a0adba3a382a"
 
 [[targets]]
 target_id = "openstax-university-physics-volume-1"
@@ -48,7 +50,7 @@ url = "https://assets.openstax.org/oscms-prodcms/media/documents/university-phys
 source_url = "https://openstax.org/details/books/university-physics-volume-1"
 year = 2016
 version = "1e"
-sha256 = ""
+sha256 = "93652b69c43197d10dc83438b813b5f7515e61e7ea4336da8636ff902cb4aba8"
 
 [[targets]]
 target_id = "openstax-principles-data-science"
@@ -61,7 +63,7 @@ url = "https://assets.openstax.org/oscms-prodcms/media/documents/Principles-of-D
 source_url = "https://openstax.org/details/books/principles-data-science"
 year = 2024
 version = "1e"
-sha256 = ""
+sha256 = "6b47205459a2f4e25a2b2a86369e674a26a5ae566a4cc428dd31047670692398"
 
 [[targets]]
 target_id = "openstax-introduction-python-programming"
@@ -74,7 +76,7 @@ url = "https://assets.openstax.org/oscms-prodcms/media/documents/Introduction_to
 source_url = "https://openstax.org/details/books/introduction-python-programming"
 year = 2024
 version = "1e"
-sha256 = ""
+sha256 = "e1298e4fcfe541a8fc3bb786c5756d3d2be8e6ffc07997f1bc1e0ac270be383d"
 
 # ---------------------------------------------------------------------------
 # Version-Pinned arXiv CC-BY-4.0 ML / Systems / RAG Papers (corpus = "papers")
@@ -91,7 +93,7 @@ url = "https://arxiv.org/pdf/2309.06180v1.pdf"
 source_url = "https://arxiv.org/abs/2309.06180v1"
 year = 2023
 version = "v1"
-sha256 = ""
+sha256 = "55b3b324d779a67c59dac2519445e3b07c14e6ff5c656fadb47a3d7b5997469e"
 
 [[targets]]
 target_id = "arxiv-2310.11511v1"
@@ -104,7 +106,7 @@ url = "https://arxiv.org/pdf/2310.11511v1.pdf"
 source_url = "https://arxiv.org/abs/2310.11511v1"
 year = 2023
 version = "v1"
-sha256 = ""
+sha256 = "d9eaa1398abac0df67a9d0933a5bf8b6d9d83d2e72da2a486073cd842dd52978"
 
 [[targets]]
 target_id = "arxiv-2407.01219v1"
@@ -117,7 +119,7 @@ url = "https://arxiv.org/pdf/2407.01219v1.pdf"
 source_url = "https://arxiv.org/abs/2407.01219v1"
 year = 2024
 version = "v1"
-sha256 = ""
+sha256 = "f39143713115935afbe8620a47261dc6ae37a80a88c236dfa3d15d97e7abb1fb"
 
 [[targets]]
 target_id = "arxiv-2305.18290v3"
@@ -130,7 +132,7 @@ url = "https://arxiv.org/pdf/2305.18290v3.pdf"
 source_url = "https://arxiv.org/abs/2305.18290v3"
 year = 2024
 version = "v3"
-sha256 = ""
+sha256 = "92cb3a2b71362acda98a789b03d88688fd33cf5fcf13f81d2b1de30ee7d3b67a"
 
 [[targets]]
 target_id = "arxiv-2404.16130v2"
@@ -143,7 +145,7 @@ url = "https://arxiv.org/pdf/2404.16130v2.pdf"
 source_url = "https://arxiv.org/abs/2404.16130v2"
 year = 2025
 version = "v2"
-sha256 = ""
+sha256 = "730f1a9f38d16689900969a3eeeb1b31e45eda1dcc1f37a043afa90aff76c867"
 
 # ---------------------------------------------------------------------------
 # Version-Pinned Technical Docs & IETF RFCs (corpus = "docs")
@@ -160,7 +162,7 @@ url = "https://www.rfc-editor.org/rfc/rfc9110.html"
 source_url = "https://www.rfc-editor.org/rfc/rfc9110.html"
 year = 2022
 version = "RFC9110"
-sha256 = ""
+sha256 = "d431760660ea44e130f6e919dab216df2d0b3a490567a98089267523368fe1e5"
 
 [[targets]]
 target_id = "pytorch-2.6-cuda-semantics"
@@ -173,6 +175,8 @@ url = "https://pytorch.org/docs/2.6/notes/cuda.html"
 source_url = "https://pytorch.org/docs/2.6/notes/cuda.html"
 year = 2025
 version = "2.6"
+# Intentionally unlocked: Sphinx/ReadTheDocs hosts occasionally update site chrome/analytics.
+# Use `--lock-checksums` to lock all 14 targets into `corpus_manifest.lock.toml`.
 sha256 = ""
 
 [[targets]]
@@ -186,7 +190,7 @@ url = "https://www.rfc-editor.org/rfc/rfc9114.html"
 source_url = "https://www.rfc-editor.org/rfc/rfc9114.html"
 year = 2022
 version = "RFC9114"
-sha256 = ""
+sha256 = "9295268c32dacf5298a199016f95d75a7c649f83450eb38905c12de6cd12cd66"
 
 [[targets]]
 target_id = "ray-2.43.0-serve-architecture"
@@ -199,4 +203,6 @@ url = "https://docs.ray.io/en/releases-2.43.0/serve/architecture.html"
 source_url = "https://docs.ray.io/en/releases-2.43.0/serve/architecture.html"
 year = 2025
 version = "2.43.0"
+# Intentionally unlocked: Sphinx/ReadTheDocs hosts occasionally update site chrome/analytics.
+# Use `--lock-checksums` to lock all 14 targets into `corpus_manifest.lock.toml`.
 sha256 = ""
