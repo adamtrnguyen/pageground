@@ -1,15 +1,30 @@
-"""Safe, idempotent Hugging Face Hub staging & publishing (`--dry-run` default)."""
+"""Safe, idempotent Hugging Face Hub staging & publishing (dry-run by default)."""
 
 from __future__ import annotations
 
+import json
 import shutil
-from dataclasses import dataclass
+from collections.abc import Mapping, Sequence
+from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Literal
 
-from pageground_core.schema import load_sample_bundle, validate_open_license
+from pageground_core.corpus import chunk_page
+from pageground_core.schema import CorpusBundle, load_sample_bundle, validate_open_license
 
 RepoType = Literal["dataset", "space", "model"]
+
+_SPACE_COPY_FILES: tuple[tuple[str, str], ...] = (
+    ("docker/Dockerfile.env", "Dockerfile"),
+    ("pyproject.toml", "pyproject.toml"),
+    ("uv.lock", "uv.lock"),
+    ("data/sample/mini_corpus.json", "data/sample/mini_corpus.json"),
+)
+_SPACE_COPY_DIRS: tuple[str, ...] = (
+    "packages/pageground-core",
+    "packages/pageground-bench",
+    "packages/pageground-env",
+)
 
 
 @dataclass(frozen=True)
@@ -19,7 +34,7 @@ class HfPublishTarget:
     repo_id: str
     repo_type: RepoType
     card_path: Path
-    extra_files: tuple[tuple[Path, str], ...] = ()
+    kind: Literal["corpus", "bench", "openenv"]
     space_sdk: str | None = None
 
 
@@ -33,51 +48,106 @@ def plan_hf_targets(repo_root: Path, *, namespace: str) -> tuple[HfPublishTarget
             repo_id=f"{ns}/pageground-corpus",
             repo_type="dataset",
             card_path=repo_root / "hf" / "corpus" / "README.md",
-            extra_files=((repo_root / "data" / "sample" / "mini_corpus.json", "sample/mini_corpus.json"),),
+            kind="corpus",
         ),
         HfPublishTarget(
             repo_id=f"{ns}/pageground-bench",
             repo_type="dataset",
             card_path=repo_root / "hf" / "bench" / "README.md",
+            kind="bench",
         ),
         HfPublishTarget(
             repo_id=f"{ns}/pageground-openenv",
             repo_type="space",
             card_path=repo_root / "hf" / "openenv" / "README.md",
-            extra_files=((repo_root / "docker" / "Dockerfile.env", "Dockerfile"),),
+            kind="openenv",
             space_sdk="docker",
         ),
     )
 
 
-def validate_publish_targets(repo_root: Path, targets: tuple[HfPublishTarget, ...]) -> list[str]:
-    """Verify every card, extra file, and corpus license gate passes before touching the network."""
-    bundle = load_sample_bundle(repo_root / "data" / "sample" / "mini_corpus.json")
-    for doc in bundle.documents:
-        validate_open_license(doc.license, document_id=doc.document_id)
-
-    summary: list[str] = []
-    for target in targets:
-        if not target.card_path.is_file():
-            raise FileNotFoundError(f"missing HF card for {target.repo_id}: {target.card_path}")
-        for src, _dst in target.extra_files:
-            if not src.is_file():
-                raise FileNotFoundError(f"missing staged artifact for {target.repo_id}: {src}")
-        summary.append(f"{target.repo_type}:{target.repo_id} ({1 + len(target.extra_files)} files)")
-    return summary
+def _write_jsonl(path: Path, rows: Sequence[Mapping[str, object]]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("w", encoding="utf-8") as fh:
+        for row in rows:
+            fh.write(json.dumps(row, ensure_ascii=False, sort_keys=True) + "\n")
 
 
-def stage_target_dir(target: HfPublishTarget, staging_root: Path) -> Path:
+def _stage_corpus_data(bundle: CorpusBundle, dest: Path) -> int:
+    docs_by_id = {d.document_id: d for d in bundle.documents}
+    doc_rows = [asdict(d) for d in bundle.documents]
+    page_rows = [asdict(p) for p in bundle.pages]
+    chunk_rows: list[dict[str, object]] = []
+    for p in bundle.pages:
+        corpus = docs_by_id[p.document_id].corpus if p.document_id in docs_by_id else "docs"
+        chunk_rows.extend(asdict(ch) for ch in chunk_page(p, corpus=corpus))
+
+    _write_jsonl(dest / "data" / "documents.jsonl", doc_rows)
+    _write_jsonl(dest / "data" / "pages.jsonl", page_rows)
+    _write_jsonl(dest / "data" / "chunks.jsonl", chunk_rows)
+    return 3
+
+
+def _stage_bench_data(bundle: CorpusBundle, dest: Path) -> int:
+    task_rows = [
+        {
+            "task_id": t.task_id,
+            "suite": t.suite,
+            "split": t.split,
+            "prompt": t.prompt,
+            "expected_json": json.dumps(dict(t.expected), ensure_ascii=False, sort_keys=True),
+        }
+        for t in bundle.tasks
+    ]
+    _write_jsonl(dest / "data" / "dev.jsonl", task_rows)
+    return 1
+
+
+def _ignore_build_junk(_dir: str, names: list[str]) -> set[str]:
+    return {n for n in names if n in {"__pycache__", ".pytest_cache", ".ruff_cache"} or n.endswith(".pyc")}
+
+
+def _stage_openenv_space(repo_root: Path, dest: Path) -> int:
+    copied = 0
+    for rel_src, rel_dst in _SPACE_COPY_FILES:
+        src = repo_root / rel_src
+        if not src.is_file():
+            raise FileNotFoundError(f"missing Space build input: {src}")
+        out = dest / rel_dst
+        out.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(src, out)
+        copied += 1
+    for rel_dir in _SPACE_COPY_DIRS:
+        src_dir = repo_root / rel_dir
+        if not src_dir.is_dir():
+            raise FileNotFoundError(f"missing Space package directory: {src_dir}")
+        shutil.copytree(src_dir, dest / rel_dir, ignore=_ignore_build_junk, dirs_exist_ok=True)
+        copied += 1
+    return copied
+
+
+def stage_target_dir(
+    repo_root: Path,
+    bundle: CorpusBundle,
+    target: HfPublishTarget,
+    staging_root: Path,
+) -> tuple[Path, int]:
+    """Build a self-contained staging folder for TARGET and return `(dest, item_count)`."""
+    if not target.card_path.is_file():
+        raise FileNotFoundError(f"missing HF card for {target.repo_id}: {target.card_path}")
     dest = staging_root / target.repo_id.replace("/", "__")
     if dest.exists():
         shutil.rmtree(dest)
     dest.mkdir(parents=True, exist_ok=True)
     shutil.copy2(target.card_path, dest / "README.md")
-    for src, rel_dst in target.extra_files:
-        out_file = dest / rel_dst
-        out_file.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(src, out_file)
-    return dest
+
+    if target.kind == "corpus":
+        extra = _stage_corpus_data(bundle, dest)
+    elif target.kind == "bench":
+        extra = _stage_bench_data(bundle, dest)
+    else:
+        extra = _stage_openenv_space(repo_root, dest)
+    return dest, 1 + extra
 
 
 def publish_hf_artifacts(
@@ -87,20 +157,26 @@ def publish_hf_artifacts(
     apply: bool = False,
     staging_root: Path | None = None,
 ) -> list[str]:
-    """Validate and optionally push PageGround repositories to Hugging Face Hub."""
-    targets = plan_hf_targets(repo_root, namespace=namespace)
-    checked = validate_publish_targets(repo_root, targets)
-    stage_dir = staging_root or (repo_root / "hf_staging")
+    """Validate SPDX licenses & cards, stage self-contained HF folders, and optionally push."""
+    bundle = load_sample_bundle(repo_root / "data" / "sample" / "mini_corpus.json")
+    for doc in bundle.documents:
+        validate_open_license(doc.license, document_id=doc.document_id)
 
-    staged_paths = [stage_target_dir(t, stage_dir) for t in targets]
+    targets = plan_hf_targets(repo_root, namespace=namespace)
+    stage_dir = staging_root or (repo_root / "hf_staging")
+    staged = [stage_target_dir(repo_root, bundle, t, stage_dir) for t in targets]
+
     if not apply:
-        return [f"[DRY-RUN] ready {line}" for line in checked]
+        return [
+            f"[DRY-RUN] ready {t.repo_type}:{t.repo_id} ({count} staged items)"
+            for t, (_dir, count) in zip(targets, staged, strict=True)
+        ]
 
     from huggingface_hub import HfApi  # lazy import so dry-runs stay fast & offline
 
     api = HfApi()
     results: list[str] = []
-    for target, local_dir in zip(targets, staged_paths, strict=True):
+    for target, (local_dir, _count) in zip(targets, staged, strict=True):
         api.create_repo(
             repo_id=target.repo_id,
             repo_type=target.repo_type,
@@ -111,7 +187,7 @@ def publish_hf_artifacts(
             repo_id=target.repo_id,
             repo_type=target.repo_type,
             folder_path=str(local_dir),
-            commit_message=f"Sync {target.repo_id} from pageground",
+            commit_message=f"Publish v0.1.0-alpha scaffold for {target.repo_id}",
         )
         results.append(f"[UPLOADED] {target.repo_type}:{target.repo_id}")
     return results

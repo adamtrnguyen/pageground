@@ -114,4 +114,9 @@ def test_inspect_registry_and_cli_and_hf_dry_run(tmp_path: Path) -> None:
     dry_lines = publish_hf_artifacts(REPO_ROOT, namespace="adamtrnguyen", apply=False, staging_root=tmp_path / "stage")
     assert len(dry_lines) == 3
     assert all(line.startswith("[DRY-RUN] ready ") for line in dry_lines)
+    assert (tmp_path / "stage" / "adamtrnguyen__pageground-corpus" / "data" / "pages.jsonl").is_file()
+    assert (tmp_path / "stage" / "adamtrnguyen__pageground-bench" / "data" / "dev.jsonl").is_file()
     assert (tmp_path / "stage" / "adamtrnguyen__pageground-openenv" / "Dockerfile").is_file()
+    assert (tmp_path / "stage" / "adamtrnguyen__pageground-openenv" / "uv.lock").is_file()
+    space_readme = (tmp_path / "stage" / "adamtrnguyen__pageground-openenv" / "README.md").read_text(encoding="utf-8")
+    assert "sdk: docker" in space_readme

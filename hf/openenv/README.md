@@ -6,7 +6,7 @@ colorTo: indigo
 sdk: docker
 app_port: 7860
 license: apache-2.0
-short_description: Tiered write-through provenance RAG OpenEnv for RLVR
+short_description: Alpha tiered write-through provenance RAG OpenEnv for RLVR
 tags:
   - openenv
   - rlvr
@@ -14,17 +14,20 @@ tags:
   - verl
 ---
 
-# PageGround OpenEnv (`pageground-openenv`)
+# PageGround OpenEnv (`v0.1.0-alpha`)
 
-Containerized `OpenEnv` HTTP server (`reset` / `step` / `state` / `healthz`) for zero-API-cost RLVR training (`verl 0.10` TITO, `TRL`, `Inspect AI`).
+> **Alpha Scaffold Notice:** Live containerized `OpenEnv` HTTP server (`reset` / `step` / `state` / `healthz`) running over the bundled CC-BY-4.0 smoke corpus. Full LanceDB + BM25 + cross-encoder snapshot integration is tracked in [github.com/adamtrnguyen/pageground](https://github.com/adamtrnguyen/pageground).
+
+## Endpoints
+
+- `GET /healthz` — Corpus/session status and `T1` write-through cache size
+- `POST /reset` — Start an episode (`task_id`, `share_write_through`)
+- `POST /step` — Execute `search_local`, `read_page`, `read_toc`, `search_web_t2`, `search_web_t3`, or `submit_answer`
+- `GET /state/{episode_id}` — Inspect turn counts, tier calls, and USD spend
 
 ## Tiered Search + Write-Through Memory Dynamics
 
-- **`T0` (`local`, `$0`):** Frozen open-license corpus (`books`, `papers`, `docs`) with BM25/hybrid retrieval + `read_pages`/`read_toc`/`read_section`.
-- **`T1` (`write_through`, `$0`):** Shared stream cache populated automatically whenever an episode pays for `T3` — amortizing search spend over clustered 1,000-query streams.
-- **`T2` (`free_noisy`, `$0`):** Truncated/noisy public search simulation (models SearXNG).
-- **`T3` (`paid_clean`, `$0.005/call`):** Full-page retrieval simulation (models Exa/Firecrawl) that writes through into `T1`.
-
-## Decoupled GDPO Reward Channels
-
-Every terminal submission emits four independent channels (`format`, `provenance`, `task`, `cost`) so multi-objective RLVR never collapses citation grounding or abstention safety into a single scalar sum.
+- **`T0` (`local`, `$0`):** Frozen open-license corpus (`books`, `papers`, `docs`) with BM25/hybrid retrieval + `read_pages`/`read_toc`.
+- **`T1` (`write_through`, `$0`):** Shared stream cache populated automatically whenever an episode pays for `T3` — amortizing search spend over clustered query streams.
+- **`T2` (`free_noisy`, `$0`):** Truncated/noisy public search simulation.
+- **`T3` (`paid_clean`, `$0.005/call`):** Full-page retrieval simulation that writes through into `T1`.
