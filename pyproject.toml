@@ -22,6 +22,7 @@ pageground-env = { workspace = true }
 
 [dependency-groups]
 dev = [
+    "pageground-core[ingest]",
     "pytest>=8.3",
     "pytest-cov>=6.0",
     "pytest-randomly>=3.16",
@@ -77,7 +78,12 @@ extra-paths = [
 testpaths = ["tests"]
 addopts = "--disable-socket --allow-unix-socket --allow-hosts=127.0.0.1,::1"
 timeout = 15
-filterwarnings = ["error"]
+filterwarnings = [
+    "error",
+    # SWIG 4.x C-extension init segfaults on Python 3.13 when DeprecationWarning is turned into an exception.
+    "ignore:builtin type SwigPy.* has no __module__ attribute:DeprecationWarning",
+    "ignore:builtin type swigvarlink has no __module__ attribute:DeprecationWarning",
+]
 
 [tool.codespell]
 ignore-words-list = "nd,fpr,te,ast"
