@@ -11,6 +11,8 @@ Most open agentic RAG benchmarks (`Search-R1`, `HotpotQA`, Wikipedia chunk-QA) r
 3. **Statistical, Calibration & Pairwise Rigor (`pageground_core.{reliability,pairwise}`):** Wilson 95% CIs, exact Clopper–Pearson `U95` safety bounds, `pass@1` vs `pass^k`, exact McNemar + mid-$p$, deterministic bootstrap CIs & paired deltas, `AUROC`/`ECE`/`Brier`/`FPR@95%TPR`, Mondrian SGR bounds, position-swapped debiased pairwise judging, and 2D Pareto frontier extraction.
 4. **Real Serving-Adjusted Pareto Curves:** Capability plotted against real serving cost (`$/1k` queries) and `p95` latency (`vLLM` BF16 vs. FP8 + warm APC), not raw parameter counts.
 
+See [docs/ROADMAP.md](docs/ROADMAP.md) for the full 12-month 9-layer engineering plan, target Pareto frontiers, and extended research tracks.
+
 ---
 
 ## Channels & Artifacts
@@ -34,6 +36,7 @@ packages/
 ├── pageground-bench/   # Native Inspect AI @task pack + CLI (summary, compare, pareto, validate-corpus, publish-hf)
 └── pageground-env/     # OpenEnv FastAPI server, tiered write-through cache, verl/TRL GDPO bridge
 docker/                 # Multi-stage OpenEnv Dockerfile (:7860) + compose
+docs/                   # 12-month engineering roadmap (ROADMAP.md) & Pareto site
 hf/                     # Hugging Face Dataset Cards, Space Card, and Model Card template
 ```
 
