@@ -1,0 +1,14 @@
+services:
+  pageground-env:
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile.env
+    image: ghcr.io/adamtrnguyen/pageground-env:dev
+    ports:
+      - "7860:7860"
+    environment:
+      PORT: "7860"
+      PAGEGROUND_DATA_PATH: "/app/data/sample/mini_corpus.json"
+    read_only: true
+    tmpfs:
+      - /tmp

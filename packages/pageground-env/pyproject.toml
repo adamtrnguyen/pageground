@@ -1,0 +1,25 @@
+[project]
+name = "pageground-env"
+version = "0.1.0"
+description = "Containerized OpenEnv RLVR server with tiered write-through memory and verl/TRL GDPO reward bridge."
+readme = "README.md"
+license = { text = "Apache-2.0" }
+authors = [{ name = "Adam Nguyen", email = "adamnguyen.vim@gmail.com" }]
+requires-python = ">=3.11.5,<3.14"
+dependencies = [
+    "pageground-core",
+    "fastapi>=0.115",
+    "uvicorn>=0.30",
+    "pydantic>=2.7",
+    "typer>=0.12",
+]
+
+[project.scripts]
+pageground-env = "pageground_env.app:main"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/pageground_env"]

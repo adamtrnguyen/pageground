@@ -1,0 +1,31 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  qa:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+      - name: Install workspace
+        run: uv sync --frozen
+      - name: Lint and format check
+        run: |
+          uv run --no-sync ruff check packages tests
+          uv run --no-sync ruff format --check packages tests
+      - name: Type check
+        run: uv run --no-sync ty check packages tests
+      - name: Architecture layer contracts
+        run: uv run --no-sync lint-imports
+      - name: Spellcheck
+        run: uv run --no-sync codespell packages tests hf docker README.md
+      - name: Unit & contract tests
+        run: uv run --no-sync pytest
+      - name: Inspect AI registry smoke
+        run: uv run --no-sync pageground-bench list

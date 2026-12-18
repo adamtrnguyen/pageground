@@ -1,0 +1,164 @@
+{
+  "version": 1,
+  "description": "100% synthetic CC-BY-4.0 smoke corpus and 5 provenance tasks for offline QA and Docker health verification.",
+  "documents": [
+    {
+      "document_id": "open-kv-2026",
+      "corpus": "papers",
+      "title": "Prefix Caching and Paged Attention in Multi-Turn Serving",
+      "license": "CC-BY-4.0",
+      "source_url": "https://example.org/open-kv-2026",
+      "year": 2026,
+      "page_count": 3,
+      "has_toc": true
+    },
+    {
+      "document_id": "open-rl-2026",
+      "corpus": "papers",
+      "title": "Decoupled Reward Normalization for Tool-Integrated RL",
+      "license": "CC-BY-4.0",
+      "source_url": "https://example.org/open-rl-2026",
+      "year": 2026,
+      "page_count": 3,
+      "has_toc": false
+    },
+    {
+      "document_id": "open-ir-2026",
+      "corpus": "docs",
+      "title": "Hybrid Retrieval Calibration Notes",
+      "license": "Apache-2.0",
+      "source_url": "https://example.org/open-ir-2026",
+      "year": 2026,
+      "page_count": 2,
+      "has_toc": true
+    }
+  ],
+  "pages": [
+    {
+      "document_id": "open-kv-2026",
+      "pdf_page": 1,
+      "printed_page": "1",
+      "text": "Related work cites paged attention and prefix caching for multi-turn serving, referencing prior benchmarks without deriving block-eviction trade-offs."
+    },
+    {
+      "document_id": "open-kv-2026",
+      "pdf_page": 2,
+      "printed_page": "2",
+      "text": "Automatic prefix caching reuses KV blocks across shared system prompts and tool schemas. Under group rollouts of size eight, shared prefix blocks eliminate redundant prefill compute and cut tail time-to-first-token by more than half. However, fixed synthetic hit-rate sweeps overstate L2 DRAM offloading gains when working sets fit in HBM."
+    },
+    {
+      "document_id": "open-kv-2026",
+      "pdf_page": 3,
+      "printed_page": "3",
+      "text": "Section 3.2: Multi-LoRA serving introduces an eager-fallback cliff when dynamic adapter combinations break CUDA graph capture. Unlike monolithic static graphs, per-adapter Punica kernels preserve batch throughput when adapter switching is frequent."
+    },
+    {
+      "document_id": "open-rl-2026",
+      "pdf_page": 1,
+      "printed_page": "1",
+      "text": "Overview of verifiable rewards in multi-turn agentic loops. Token-in-token-out rollouts record exact engine token IDs and mask tool observation tokens with loss mask zero."
+    },
+    {
+      "document_id": "open-rl-2026",
+      "pdf_page": 2,
+      "printed_page": "2",
+      "text": "Section 2.4: Scalar summation of heterogeneous rewards collapses minority safety signals during group normalization. Decoupled group normalization standardizes each reward channel independently before weighted aggregation, preventing citation penalties from vanishing."
+    },
+    {
+      "document_id": "open-rl-2026",
+      "pdf_page": 3,
+      "printed_page": "3",
+      "text": "In contrast to prefix-caching papers that treat latency as purely memory-bound, multi-turn RL rollout latency is dominated by heavy-tailed tool stragglers; synchronous barriers stall GPU learners while waiting for the slowest trajectory."
+    },
+    {
+      "document_id": "open-ir-2026",
+      "pdf_page": 1,
+      "printed_page": "1",
+      "text": "Monotonic calibration methods such as Platt scaling or isotonic regression preserve the rank order of cross-encoder scores and therefore cannot reduce false positive rate at ninety-five percent true positive rate on near-domain absences."
+    },
+    {
+      "document_id": "open-ir-2026",
+      "pdf_page": 2,
+      "printed_page": "2",
+      "text": "By contrast, combining score-distribution shape features with a second-stage contrastive sufficiency verifier separates near-domain holes from true answers and improves abstention reliability."
+    }
+  ],
+  "web_tiers": {
+    "T2": [
+      {
+        "document_id": "web-t2-noisy-1",
+        "corpus": "web",
+        "title": "Forum snippet on suffix decoding",
+        "license": "CC-BY-4.0",
+        "text": "Suffix decoding sometimes helps repetitive templates... [truncated noisy forum excerpt]."
+      }
+    ],
+    "T3": [
+      {
+        "document_id": "web-t3-clean-1",
+        "corpus": "web",
+        "title": "Grammar-Masked Speculative Decoding Report",
+        "license": "CC-BY-4.0",
+        "text": "Unmasked speculative draft heads degrade JSON grammar validity when draft tokens violate the finite-state mask; grammar-masked drafting restores exact schema validity and positive speedup across structured extraction batches."
+      }
+    ]
+  },
+  "tasks": [
+    {
+      "task_id": "pg-abstention-001",
+      "suite": "abstention",
+      "split": "dev",
+      "prompt": "Does the local corpus specify the exact FP4 Tensor Core throughput of Blackwell B300 GPUs? Return JSON with keys abstain, answer, citations.",
+      "expected": {
+        "absent": true,
+        "local_sufficient": false
+      }
+    },
+    {
+      "task_id": "pg-coverage-001",
+      "suite": "coverage",
+      "split": "dev",
+      "prompt": "Does the corpus explain how automatic prefix caching reduces prefill compute under group rollouts? Cite the explaining page, not a citation-only mention.",
+      "expected": {
+        "covered": true,
+        "answering_pages": [["open-kv-2026", 2]],
+        "local_sufficient": true
+      }
+    },
+    {
+      "task_id": "pg-factcheck-001",
+      "suite": "factcheck",
+      "split": "dev",
+      "prompt": "Fact-check claims C1 and C2 against open-ir-2026: C1: Platt scaling lowers FPR@95%TPR on near-domain absences. C2: Adding a second-stage contrastive sufficiency verifier separates near-domain holes from true answers.",
+      "expected": {
+        "verdicts": {"C1": "incorrect", "C2": "correct"},
+        "pages": [["open-ir-2026", 1], ["open-ir-2026", 2]],
+        "local_sufficient": true
+      }
+    },
+    {
+      "task_id": "pg-section-001",
+      "suite": "section",
+      "split": "dev",
+      "prompt": "In open-rl-2026 (which has no embedded TOC), on which pdf_page and section is decoupled group normalization defined?",
+      "expected": {
+        "document_id": "open-rl-2026",
+        "pdf_page": 2,
+        "section": "2.4",
+        "local_sufficient": true
+      }
+    },
+    {
+      "task_id": "pg-syntopical-001",
+      "suite": "syntopical",
+      "split": "dev",
+      "prompt": "Compare what open-kv-2026 and open-rl-2026 identify as the dominant bottleneck in multi-turn LLM serving and rollout systems, grounding each position in a verbatim page quote.",
+      "expected": {
+        "min_docs": 2,
+        "min_issues": 1,
+        "reference_pages": [["open-kv-2026", 2], ["open-rl-2026", 3]],
+        "local_sufficient": true
+      }
+    }
+  ]
+}

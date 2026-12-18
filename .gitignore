@@ -1,0 +1,17 @@
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+.coverage
+.import_linter_cache/
+.grimp_cache/
+dist/
+build/
+*.egg-info/
+*.lance/
+logs/
+.env
+.envrc
+.DS_Store
+hf_staging/
