@@ -1,4 +1,4 @@
-"""Typer CLI for PageGround benchmark inspection, corpus validation, Pareto export, and HF staging."""
+"""Typer CLI for PageGround benchmark inspection, `.eval` reliability reports, Pareto export, and HF staging."""
 
 from __future__ import annotations
 
@@ -8,11 +8,17 @@ from pathlib import Path
 import typer
 
 from pageground_bench.hf_publish import publish_hf_artifacts
+from pageground_bench.inspect_io import compare_eval_logs, summarize_eval_log
+from pageground_bench.report import (
+    render_compare_markdown,
+    render_pareto_markdown,
+    render_summary_markdown,
+)
 from pageground_bench.tasks import SUITES, default_bundle_path
 from pageground_core.reliability import ParetoPoint, pareto_frontier
 from pageground_core.schema import load_sample_bundle
 
-app = typer.Typer(help="PageGround benchmark, Pareto frontier, and Hugging Face staging CLI.")
+app = typer.Typer(help="PageGround benchmark, Inspect `.eval` reliability, Pareto frontier, and HF staging CLI.")
 
 
 @app.command("list")
@@ -31,6 +37,46 @@ def validate_corpus(
     typer.echo(
         f"OK: {len(bundle.documents)} open-license docs, {len(bundle.pages)} verbatim pages, {len(bundle.tasks)} tasks"
     )
+
+
+@app.command("summary")
+def cmd_summary(
+    log_path: Path = typer.Argument(..., help="Path to an Inspect AI `.eval` log file."),
+    scorer: str | None = typer.Option(None, "--scorer", help="Explicit scorer key (defaults to first scorer)."),
+    threshold: float = typer.Option(1.0, "--threshold", help="Minimum numeric score considered a pass."),
+    as_json: bool = typer.Option(False, "--json", help="Emit machine-readable JSON instead of Markdown."),
+) -> None:
+    """Summarize one Inspect `.eval` archive with Wilson CIs, Clopper-Pearson U95, pass^k, and latency/cost."""
+    report = summarize_eval_log(log_path, scorer_name=scorer, pass_threshold=threshold)
+    if as_json:
+        typer.echo(json.dumps(report.to_dict(), indent=2))
+        return
+    typer.echo(render_summary_markdown(report))
+
+
+@app.command("compare")
+def cmd_compare(
+    baseline: Path = typer.Argument(..., help="Baseline `.eval` log path (A)."),
+    candidate: Path = typer.Argument(..., help="Candidate `.eval` log path (B)."),
+    scorer: str | None = typer.Option(None, "--scorer", help="Explicit scorer key."),
+    threshold: float = typer.Option(1.0, "--threshold", help="Minimum numeric score considered a pass."),
+    resamples: int = typer.Option(2000, "--resamples", help="Deterministic bootstrap resamples."),
+    seed: int = typer.Option(0, "--seed", help="Bootstrap PRNG seed."),
+    as_json: bool = typer.Option(False, "--json", help="Emit machine-readable JSON instead of Markdown."),
+) -> None:
+    """Compare two Inspect `.eval` logs with exact McNemar, paired bootstrap CI, and sample ID diffs."""
+    diff = compare_eval_logs(
+        baseline,
+        candidate,
+        scorer_name=scorer,
+        pass_threshold=threshold,
+        n_resamples=resamples,
+        seed=seed,
+    )
+    if as_json:
+        typer.echo(json.dumps(diff.to_dict(), indent=2))
+        return
+    typer.echo(render_compare_markdown(diff))
 
 
 @app.command("pareto")
@@ -56,10 +102,7 @@ def compute_pareto(
     if as_json:
         typer.echo(json.dumps([p.to_dict() for p in frontier], indent=2))
         return
-    typer.echo("| Model / Arm | Stage | Cost/Latency (↓) | Provenance Score (↑) |")
-    typer.echo("|---|---|---:|---:|")
-    for pt in frontier:
-        typer.echo(f"| {pt.label} | {pt.stage or '-'} | {pt.cost_x:.4f} | {pt.quality_y:.4f} |")
+    typer.echo(render_pareto_markdown(frontier))
 
 
 @app.command("publish-hf")

@@ -8,7 +8,7 @@ Most open agentic RAG benchmarks (`Search-R1`, `HotpotQA`, Wikipedia chunk-QA) r
 
 1. **Two-phase Search → Deep-Read Verification (`pageground-bench`):** 5 Inspect AI `@task` suites (`abstention`, `coverage`, `factcheck`, `section`, `syntopical`) over 100% open-license long documents (`OpenStax` CC-BY textbooks, `arXiv` CC-BY papers, pinned technical docs/RFCs) with deterministic `(document_id, pdf_page)` quote-shingle verification.
 2. **Tiered Write-Through Memory RL (`pageground-env` / `TierSearch-RL`):** Containerized `OpenEnv` (`reset`/`step`/`state`, FastAPI + Docker/HF Space) modeling `T0 local index ($0)` → `T1 shared write-through web cache ($0)` → `T2 free noisy web ($0)` → `T3 paid clean web ($$ → upgrades T1)` with decoupled `GDPO` reward channels (`format`, `provenance`, `task`, `cost`) for `verl` TITO / `TRL`.
-3. **Statistical & Calibration Rigor (`pageground_core.reliability`):** Wilson 95% CIs, exact Clopper–Pearson `U95` safety bounds, `pass@1` vs `pass^k`, exact McNemar + mid-$p$, paired bootstrap deltas, `AUROC`/`ECE`/`Brier`/`FPR@95%TPR`, and 2D Pareto frontier extraction.
+3. **Statistical, Calibration & Pairwise Rigor (`pageground_core.{reliability,pairwise}`):** Wilson 95% CIs, exact Clopper–Pearson `U95` safety bounds, `pass@1` vs `pass^k`, exact McNemar + mid-$p$, deterministic bootstrap CIs & paired deltas, `AUROC`/`ECE`/`Brier`/`FPR@95%TPR`, Mondrian SGR bounds, position-swapped debiased pairwise judging, and 2D Pareto frontier extraction.
 4. **Real Serving-Adjusted Pareto Curves:** Capability plotted against real serving cost (`$/1k` queries) and `p95` latency (`vLLM` BF16 vs. FP8 + warm APC), not raw parameter counts.
 
 ---
@@ -30,8 +30,8 @@ Most open agentic RAG benchmarks (`Search-R1`, `HotpotQA`, Wikipedia chunk-QA) r
 
 ```text
 packages/
-├── pageground-core/    # Schemas, SPDX license gate, deterministic provenance verifiers, reliability stats
-├── pageground-bench/   # Native Inspect AI @task pack + CLI (pareto, validate-corpus, publish-hf)
+├── pageground-core/    # Schemas, SPDX license gate, provenance verifiers, reliability stats & pairwise judge
+├── pageground-bench/   # Native Inspect AI @task pack + CLI (summary, compare, pareto, validate-corpus, publish-hf)
 └── pageground-env/     # OpenEnv FastAPI server, tiered write-through cache, verl/TRL GDPO bridge
 docker/                 # Multi-stage OpenEnv Dockerfile (:7860) + compose
 hf/                     # Hugging Face Dataset Cards, Space Card, and Model Card template
@@ -51,6 +51,10 @@ uv run pageground-bench list
 
 # Run an offline smoke eval over the bundled CC-BY mini-corpus
 uv run inspect eval pageground_bench/factcheck --model mockllm/model
+
+# Summarize one Inspect .eval log or compare baseline vs. candidate logs
+uv run pageground-bench summary ./logs/run.eval
+uv run pageground-bench compare ./logs/baseline.eval ./logs/candidate.eval
 
 # Start the OpenEnv server locally (port 7860)
 uv run pageground-env serve --port 7860

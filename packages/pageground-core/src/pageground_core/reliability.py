@@ -1,17 +1,25 @@
-"""Pure-stdlib statistical rigor, calibration metrics, and 2D Pareto frontier computation."""
+"""Pure-stdlib statistical rigor, calibration, Mondrian SGR bounds, and 2D Pareto frontier computation."""
 
 from __future__ import annotations
 
 import math
 import random
 import statistics
-from collections.abc import Sequence
+from collections import defaultdict
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import asdict, dataclass
-from typing import Final
+from typing import Final, TypeVar
+
+_T = TypeVar("_T")
 
 _NORMAL = statistics.NormalDist()
 _BISECT_ITERS: Final[int] = 70
 _DIGITS: Final[int] = 6
+DEFAULT_CONFIDENCE_PROBS: Final[Mapping[str, float]] = {
+    "high": 0.90,
+    "medium": 0.65,
+    "low": 0.35,
+}
 
 
 @dataclass(frozen=True)
@@ -20,6 +28,18 @@ class ProportionCI:
     low: float | None
     high: float | None
     k: int
+    n: int
+    confidence: float = 0.95
+
+    def to_dict(self) -> dict[str, object]:
+        return asdict(self)
+
+
+@dataclass(frozen=True)
+class BootstrapCI:
+    estimate: float | None
+    low: float | None
+    high: float | None
     n: int
     confidence: float = 0.95
 
@@ -65,6 +85,40 @@ class RepeatSummary:
 
 
 @dataclass(frozen=True)
+class CalibrationBin:
+    label: str
+    count: int
+    mean_confidence: float
+    accuracy: float
+    abs_gap: float
+
+    def to_dict(self) -> dict[str, object]:
+        return asdict(self)
+
+
+@dataclass(frozen=True)
+class CalibrationSummary:
+    n: int
+    brier_score: float | None
+    ece: float | None
+    mean_confidence: float | None
+    accuracy: float | None
+    overconfidence: float | None
+    bins: tuple[CalibrationBin, ...] = ()
+
+    def to_dict(self) -> dict[str, object]:
+        return {
+            "n": self.n,
+            "brier_score": self.brier_score,
+            "ece": self.ece,
+            "mean_confidence": self.mean_confidence,
+            "accuracy": self.accuracy,
+            "overconfidence": self.overconfidence,
+            "bins": [b.to_dict() for b in self.bins],
+        }
+
+
+@dataclass(frozen=True)
 class CalibrationReport:
     n: int
     n_present: int
@@ -75,6 +129,21 @@ class CalibrationReport:
     fpr_at_95_tpr: float
     recall_at_5_fpr: float
     threshold_at_95_tpr: float
+
+    def to_dict(self) -> dict[str, object]:
+        return asdict(self)
+
+
+@dataclass(frozen=True)
+class MondrianSliceBound:
+    """Exact Clopper-Pearson Selective Guarantee Risk (SGR) upper bound for one corpus/domain slice."""
+
+    slice_name: str
+    n_accepted: int
+    n_errors: int
+    empirical_risk: float | None
+    risk_upper_bound: float | None
+    confidence: float = 0.95
 
     def to_dict(self) -> dict[str, object]:
         return asdict(self)
@@ -167,6 +236,52 @@ def clopper_pearson_upper(k: int, n: int, *, confidence: float = 0.95) -> float 
         else:
             hi = mid
     return round(hi, _DIGITS)
+
+
+def bootstrap_ci(
+    items: Sequence[_T],
+    stat_fn: Callable[[Sequence[_T]], float],
+    *,
+    n_resamples: int = 2000,
+    confidence: float = 0.95,
+    seed: int = 0,
+) -> BootstrapCI:
+    """Deterministic percentile bootstrap CI over independent evaluation units."""
+    if n_resamples < 1:
+        raise ValueError("n_resamples must be >= 1")
+    n = len(items)
+    if n == 0:
+        return BootstrapCI(None, None, None, n=0, confidence=confidence)
+    point = float(stat_fn(items))
+    rng = random.Random(seed)  # noqa: S311 - deterministic statistical bootstrap
+    draws = sorted(float(stat_fn([items[rng.randrange(n)] for _ in range(n)])) for _ in range(n_resamples))
+    alpha = 1.0 - confidence
+    return BootstrapCI(
+        estimate=round(point, _DIGITS),
+        low=round(quantile(draws, alpha / 2.0), _DIGITS),
+        high=round(quantile(draws, 1.0 - alpha / 2.0), _DIGITS),
+        n=n,
+        confidence=confidence,
+    )
+
+
+def exact_two_sided_sign_test(wins_a: int, wins_b: int) -> float:
+    """Exact two-sided binomial sign test over non-tied pairwise outcomes."""
+    if wins_a < 0 or wins_b < 0:
+        raise ValueError(f"win counts must be non-negative: wins_a={wins_a}, wins_b={wins_b}")
+    n_d = wins_a + wins_b
+    if n_d == 0:
+        return 1.0
+    m = min(wins_a, wins_b)
+    log_half = -n_d * math.log(2.0)
+
+    def _log_term(j: int) -> float:
+        return math.lgamma(n_d + 1) - math.lgamma(j + 1) - math.lgamma(n_d - j + 1) + log_half
+
+    log_terms = [_log_term(j) for j in range(m + 1)]
+    top = max(log_terms)
+    tail = math.exp(top) * sum(math.exp(t - top) for t in log_terms)
+    return round(min(1.0, 2.0 * tail), _DIGITS)
 
 
 def mcnemar_exact(a_ok: Sequence[bool], b_ok: Sequence[bool]) -> McNemarResult:
@@ -312,6 +427,150 @@ def evaluate_calibration(
         recall_at_5_fpr=round(best_recall, 4),
         threshold_at_95_tpr=round(thresh_95, 4),
     )
+
+
+def parse_confidence(
+    raw: str | float | int | None,
+    *,
+    label_probs: Mapping[str, float] = DEFAULT_CONFIDENCE_PROBS,
+) -> tuple[float, str] | None:
+    """Parse categorical (`high`/`medium`/`low`) or numeric `[0, 1]` confidence."""
+    if raw is None or isinstance(raw, bool):
+        return None
+    if isinstance(raw, int | float):
+        val = float(raw)
+        return (val, "") if math.isfinite(val) and 0.0 <= val <= 1.0 else None
+    cleaned = raw.strip().lower()
+    if not cleaned:
+        return None
+    if cleaned in label_probs:
+        prob = float(label_probs[cleaned])
+        return (prob, cleaned) if math.isfinite(prob) and 0.0 <= prob <= 1.0 else None
+    try:
+        val = float(cleaned)
+    except ValueError:
+        return None
+    return (val, "") if math.isfinite(val) and 0.0 <= val <= 1.0 else None
+
+
+def _build_calibration_bins(
+    parsed: Sequence[tuple[float, str, float]],
+    *,
+    n_bins: int,
+    label_probs: Mapping[str, float],
+) -> tuple[CalibrationBin, ...]:
+    if all(label for _, label, _ in parsed):
+        grouped: dict[str, list[tuple[float, float]]] = {}
+        for prob, label, y in parsed:
+            grouped.setdefault(label, []).append((prob, y))
+        ordered = sorted(grouped, key=lambda lbl: (-label_probs.get(lbl, 0.0), lbl))
+        out_bins: list[CalibrationBin] = []
+        for label in ordered:
+            pairs = grouped[label]
+            mean_c = statistics.fmean(p for p, _ in pairs)
+            acc = statistics.fmean(y for _, y in pairs)
+            out_bins.append(
+                CalibrationBin(
+                    label=label,
+                    count=len(pairs),
+                    mean_confidence=round(mean_c, _DIGITS),
+                    accuracy=round(acc, _DIGITS),
+                    abs_gap=round(abs(acc - mean_c), _DIGITS),
+                )
+            )
+        return tuple(out_bins)
+
+    if n_bins < 1:
+        raise ValueError("n_bins must be >= 1")
+    buckets: list[list[tuple[float, float]]] = [[] for _ in range(n_bins)]
+    for prob, _, y in parsed:
+        idx = min(n_bins - 1, int(prob * n_bins))
+        buckets[idx].append((prob, y))
+    width = 1.0 / n_bins
+    bins: list[CalibrationBin] = []
+    for idx, pairs in enumerate(buckets):
+        if not pairs:
+            continue
+        lo, hi = idx * width, (idx + 1) * width
+        mean_c = statistics.fmean(p for p, _ in pairs)
+        acc = statistics.fmean(y for _, y in pairs)
+        bins.append(
+            CalibrationBin(
+                label=f"[{lo:.2f},{hi:.2f}]",
+                count=len(pairs),
+                mean_confidence=round(mean_c, _DIGITS),
+                accuracy=round(acc, _DIGITS),
+                abs_gap=round(abs(acc - mean_c), _DIGITS),
+            )
+        )
+    return tuple(bins)
+
+
+def summarize_calibration(
+    observations: Sequence[tuple[str | float | int | None, bool]],
+    *,
+    n_bins: int = 5,
+    label_probs: Mapping[str, float] = DEFAULT_CONFIDENCE_PROBS,
+) -> CalibrationSummary:
+    """Compute Brier score, Expected Calibration Error (ECE), overconfidence, and reliability bins."""
+    parsed: list[tuple[float, str, float]] = []
+    for raw_conf, is_correct in observations:
+        maybe = parse_confidence(raw_conf, label_probs=label_probs)
+        if maybe is not None:
+            prob, label = maybe
+            parsed.append((prob, label, 1.0 if is_correct else 0.0))
+    n = len(parsed)
+    if n == 0:
+        return CalibrationSummary(0, None, None, None, None, None, ())
+    brier = statistics.fmean((p - y) ** 2 for p, _, y in parsed)
+    mean_conf = statistics.fmean(p for p, _, _ in parsed)
+    acc = statistics.fmean(y for _, _, y in parsed)
+    bins = _build_calibration_bins(parsed, n_bins=n_bins, label_probs=label_probs)
+    ece = sum((b.count / n) * b.abs_gap for b in bins)
+    return CalibrationSummary(
+        n=n,
+        brier_score=round(brier, _DIGITS),
+        ece=round(ece, _DIGITS),
+        mean_confidence=round(mean_conf, _DIGITS),
+        accuracy=round(acc, _DIGITS),
+        overconfidence=round(mean_conf - acc, _DIGITS),
+        bins=bins,
+    )
+
+
+def mondrian_sgr_bounds(
+    slices: Sequence[str],
+    accepted: Sequence[bool],
+    is_error: Sequence[bool],
+    *,
+    confidence: float = 0.95,
+) -> list[MondrianSliceBound]:
+    """Compute per-slice exact Clopper-Pearson Selective Guarantee Risk (SGR) upper bounds."""
+    if not (len(slices) == len(accepted) == len(is_error)):
+        raise ValueError("slices, accepted, and is_error must have identical length")
+    grouped: dict[str, list[bool]] = defaultdict(list)
+    for sl, acc, err in zip(slices, accepted, is_error, strict=True):
+        if acc:
+            grouped[sl].append(err)
+        else:
+            grouped.setdefault(sl, [])
+
+    out: list[MondrianSliceBound] = []
+    for sl in sorted(grouped):
+        errs = grouped[sl]
+        n_acc = len(errs)
+        n_err = sum(1 for e in errs if e)
+        out.append(
+            MondrianSliceBound(
+                slice_name=sl,
+                n_accepted=n_acc,
+                n_errors=n_err,
+                empirical_risk=round(n_err / n_acc, _DIGITS) if n_acc else None,
+                risk_upper_bound=clopper_pearson_upper(n_err, n_acc, confidence=confidence),
+                confidence=confidence,
+            )
+        )
+    return out
 
 
 def pareto_frontier(points: Sequence[ParetoPoint]) -> list[ParetoPoint]:
