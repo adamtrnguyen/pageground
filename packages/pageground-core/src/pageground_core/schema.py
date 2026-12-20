@@ -133,6 +133,7 @@ class BenchTask:
     split: SplitKind
     prompt: str
     expected: Mapping[str, object]
+    metadata: Mapping[str, object] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -243,6 +244,7 @@ def load_sample_bundle(path: Path) -> CorpusBundle:
             split=t["split"],
             prompt=str(t["prompt"]),
             expected=dict(t.get("expected", {})),
+            metadata=dict(t.get("metadata", {})) if isinstance(t.get("metadata"), Mapping) else {},
         )
         for t in raw.get("tasks", [])
     )
@@ -268,3 +270,52 @@ def load_sample_bundle(path: Path) -> CorpusBundle:
         for w in web_tiers.get("T3", [])
     )
     return CorpusBundle(documents=docs, pages=pages, tasks=tasks, web_t2=web_t2, web_t3=web_t3)
+
+
+def _parse_task_entry(raw: Mapping[str, object], default_meta: Mapping[str, object]) -> BenchTask:
+    extra_meta: dict[str, object] = dict(default_meta)
+    raw_meta = raw.get("metadata")
+    if isinstance(raw_meta, Mapping):
+        extra_meta.update(raw_meta)
+    for key in ("status", "human_verified", "corpus", "reference_citations", "negative_verification", "notes"):
+        if key in raw and key not in extra_meta:
+            extra_meta[key] = raw[key]
+    raw_expected = raw.get("expected")
+    expected: dict[str, object]
+    if isinstance(raw_expected, Mapping):
+        expected = dict(raw_expected)
+    elif isinstance(raw.get("expected_json"), str):
+        parsed_exp = json.loads(str(raw["expected_json"]))
+        expected = dict(parsed_exp) if isinstance(parsed_exp, Mapping) else {}
+    else:
+        expected = {}
+    return BenchTask(
+        task_id=str(raw["task_id"]),
+        suite=parse_suite(raw.get("suite")),
+        split=parse_split(raw.get("split")),
+        prompt=str(raw["prompt"]),
+        expected=expected,
+        metadata=extra_meta,
+    )
+
+
+def load_tasks_file(path: Path) -> tuple[BenchTask, ...]:
+    """Load `BenchTask` rows from a JSON manifest (`{"tasks": [...]}` or `[...]`) or JSONL file."""
+    text = path.read_text(encoding="utf-8").strip()
+    if not text:
+        return ()
+    if path.suffix.lower() == ".jsonl":
+        rows = [json.loads(line) for line in text.splitlines() if line.strip()]
+        return tuple(_parse_task_entry(row, {}) for row in rows if isinstance(row, Mapping))
+    raw = json.loads(text)
+    if isinstance(raw, list):
+        return tuple(_parse_task_entry(row, {}) for row in raw if isinstance(row, Mapping))
+    if isinstance(raw, Mapping):
+        defaults: dict[str, object] = {}
+        for key in ("status", "human_verified", "target_corpus_manifest_sha256"):
+            if key in raw:
+                defaults[key] = raw[key]
+        raw_tasks = raw.get("tasks", [])
+        if isinstance(raw_tasks, list):
+            return tuple(_parse_task_entry(row, defaults) for row in raw_tasks if isinstance(row, Mapping))
+    raise ValueError(f"unsupported task manifest structure in {path}")

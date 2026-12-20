@@ -6,48 +6,8 @@ import os
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 
-
-@dataclass(frozen=True)
-class FusionParams:
-    """Per-corpus convex rank-score fusion parameters `(alpha, lam, kappa)`.
-
-    - `alpha` in `[0, 1]`: weight on the dense channel (`1 - alpha` on the lexical channel).
-    - `lam` in `[0, 1]`: weight on min-max normalized raw channel score (`1 - lam` on reciprocal rank).
-    - `kappa > 0`: reciprocal-rank smoothing constant (60.0 matches standard RRF).
-    """
-
-    alpha: float = 0.5
-    lam: float = 0.5
-    kappa: float = 60.0
-
-    def __post_init__(self) -> None:
-        if not 0.0 <= self.alpha <= 1.0:
-            raise ValueError(f"alpha must be in [0, 1], got {self.alpha}")
-        if not 0.0 <= self.lam <= 1.0:
-            raise ValueError(f"lam must be in [0, 1], got {self.lam}")
-        if self.kappa <= 0.0:
-            raise ValueError(f"kappa must be > 0, got {self.kappa}")
-
-
-@dataclass(frozen=True)
-class AbstentionConfig:
-    """Thresholds and selective-guarantee targets for the Mondrian abstention gate."""
-
-    accept_threshold: float = 0.65
-    reject_threshold: float = 0.25
-    target_risk: float = 0.05
-    confidence: float = 0.95
-
-    def __post_init__(self) -> None:
-        if not 0.0 <= self.reject_threshold < self.accept_threshold <= 1.0:
-            raise ValueError(
-                "abstention thresholds must satisfy 0 <= reject_threshold < accept_threshold <= 1 "
-                f"(got reject={self.reject_threshold}, accept={self.accept_threshold})"
-            )
-        if not 0.0 < self.target_risk < 1.0:
-            raise ValueError(f"target_risk must be in (0, 1), got {self.target_risk}")
-        if not 0.0 < self.confidence < 1.0:
-            raise ValueError(f"confidence must be in (0, 1), got {self.confidence}")
+from pageground_core.abstention import AbstentionConfig
+from pageground_core.retrieval import FusionParams
 
 
 @dataclass(frozen=True)

@@ -1,15 +1,22 @@
-"""Explicit retrieval backend boundary (`RetrievalBackend(ABC)`) + Okapi BM25 memory engine."""
+"""Explicit retrieval backend boundary (`RetrievalBackend(ABC)`) + BM25, Parquet, and LanceDB engines."""
 
 from __future__ import annotations
 
+import importlib
 import math
 from abc import ABC, abstractmethod
 from collections import Counter
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
+from pathlib import Path
+from typing import Any, Literal
 
+from pageground_core.corpus import BuiltCorpus, load_parquet_corpus
 from pageground_core.provenance import tokenize_words
+from pageground_core.retrieval import FusionParams, ParquetChunkIndex
 from pageground_core.schema import CorpusBundle, DocumentRecord, PageRecord
+
+BackendMode = Literal["auto", "parquet", "lancedb"]
 
 
 @dataclass(frozen=True)
@@ -23,7 +30,7 @@ class SearchHit:
 
 
 class RetrievalBackend(ABC):
-    """Explicit polymorphism boundary between in-memory BM25 fakes and frozen LanceDB snapshots."""
+    """Explicit polymorphism boundary between in-memory BM25 fakes, Parquet indices, and frozen LanceDB snapshots."""
 
     @abstractmethod
     def search(
@@ -157,3 +164,225 @@ class BM25MemoryBackend(RetrievalBackend):
             key=lambda p: p.pdf_page,
         )
         return [{"pdf_page": p.pdf_page, "printed_page": p.printed_page, "preview": p.text[:80]} for p in doc_pages]
+
+
+class ParquetCorpusBackend(RetrievalBackend):
+    """Deterministic inverted-index hybrid/lexical backend over a verified Parquet corpus directory.
+
+    Reads `documents.parquet`, `pages.parquet`, `sections.parquet`, and `chunks.parquet` with zero
+    external API keys and zero network access.
+    """
+
+    def __init__(
+        self,
+        built: BuiltCorpus,
+        *,
+        hybrid: bool = True,
+        fusion: FusionParams | None = None,
+    ) -> None:
+        self._built = built
+        self._hybrid = hybrid
+        self._fusion = fusion or FusionParams(alpha=0.35, lam=0.5, kappa=60.0)
+        self._index = ParquetChunkIndex.from_built_corpus(built, build_dense_proxy=hybrid)
+
+    @classmethod
+    def from_corpus_dir(
+        cls,
+        corpus_dir: Path,
+        *,
+        verify_manifest: bool = True,
+        hybrid: bool = True,
+        fusion: FusionParams | None = None,
+    ) -> ParquetCorpusBackend:
+        built = load_parquet_corpus(corpus_dir, verify_manifest=verify_manifest)
+        return cls(built, hybrid=hybrid, fusion=fusion)
+
+    @property
+    def corpus(self) -> BuiltCorpus:
+        return self._built
+
+    @property
+    def index(self) -> ParquetChunkIndex:
+        return self._index
+
+    def search(
+        self,
+        question: str,
+        *,
+        terms: str = "",
+        corpus: str = "",
+        document_id: str = "",
+        k: int = 5,
+    ) -> list[SearchHit]:
+        if self._hybrid:
+            res = self._index.search_hybrid(
+                question,
+                terms=terms,
+                corpus=corpus,
+                document_id=document_id,
+                k=k,
+                fusion=self._fusion,
+            )
+            hits = res.ranked_hits
+        else:
+            hits = tuple(
+                self._index.search_lexical(
+                    question,
+                    terms=terms,
+                    corpus=corpus,
+                    document_id=document_id,
+                    k=k,
+                )
+            )
+        return [
+            SearchHit(
+                document_id=h.document_id,
+                corpus=h.corpus,
+                title=h.title,
+                pdf_page=h.pdf_page,
+                score=round(h.score, 4),
+                snippet=h.snippet,
+            )
+            for h in hits
+        ]
+
+    def read_page(self, document_id: str, pdf_page: int) -> str | None:
+        return self._index.read_page(document_id, pdf_page)
+
+    def read_toc(self, document_id: str) -> list[dict[str, object]]:
+        return self._index.read_toc(document_id)
+
+
+def _sql_literal(value: str) -> str:
+    return "'" + value.replace("'", "''") + "'"
+
+
+class LanceDBEnvBackend(RetrievalBackend):
+    """Frozen LanceDB snapshot backend implementing `RetrievalBackend(ABC)` for `pageground-env`."""
+
+    def __init__(
+        self,
+        db_path: Path,
+        *,
+        chunks_table: str = "chunks",
+        pages_table: str = "pages",
+        toc_table: str = "toc",
+        lancedb_module: Any | None = None,
+    ) -> None:
+        lancedb = lancedb_module
+        if lancedb is None:
+            try:
+                lancedb = importlib.import_module("lancedb")
+            except ImportError as exc:
+                raise ImportError(
+                    "LanceDBEnvBackend requires the optional `lancedb` extra (`uv sync --extra lancedb`)."
+                ) from exc
+        self._db_path = db_path
+        self._db = lancedb.connect(str(db_path))
+        self._chunks_table = chunks_table
+        self._pages_table = pages_table
+        self._toc_table = toc_table
+
+    def _table_names(self) -> set[str]:
+        resp = self._db.list_tables()
+        tables = getattr(resp, "tables", resp)
+        return {str(name) for name in tables if not str(name).startswith("._")}
+
+    def search(
+        self,
+        question: str,
+        *,
+        terms: str = "",
+        corpus: str = "",
+        document_id: str = "",
+        k: int = 5,
+    ) -> list[SearchHit]:
+        query_text = f"{question} {terms}".strip()
+        if not query_text or k <= 0 or self._chunks_table not in self._table_names():
+            return []
+        tbl = self._db.open_table(self._chunks_table)
+        query = tbl.search(query_text, query_type="fts")
+        predicates: list[str] = []
+        if corpus:
+            predicates.append(f"corpus = {_sql_literal(corpus)}")
+        if document_id:
+            predicates.append(f"document_id = {_sql_literal(document_id)}")
+        if predicates:
+            query = query.where(" AND ".join(predicates), prefilter=True)
+        rows = query.limit(max(1, k)).to_list()
+        hits: list[SearchHit] = []
+        for row in rows[: max(1, k)]:
+            if not isinstance(row, Mapping):
+                continue
+            raw_score = row.get("_score", row.get("_relevance_score", 0.0))
+            score = float(str(raw_score)) if raw_score is not None else 0.0
+            raw_page = row.get("pdf_page", 1)
+            pdf_page = int(str(raw_page)) if raw_page is not None else 1
+            text = str(row.get("text", ""))
+            hits.append(
+                SearchHit(
+                    document_id=str(row.get("document_id", "")),
+                    corpus=str(row.get("corpus", "docs")),
+                    title=str(row.get("title", row.get("document_id", ""))),
+                    pdf_page=pdf_page,
+                    score=round(score, 4),
+                    snippet=text[:260],
+                )
+            )
+        return hits
+
+    def read_page(self, document_id: str, pdf_page: int) -> str | None:
+        if self._pages_table not in self._table_names():
+            return None
+        tbl = self._db.open_table(self._pages_table)
+        where = f"document_id = {_sql_literal(document_id)} AND pdf_page = {int(pdf_page)}"
+        rows = tbl.search().where(where).limit(1).to_list()
+        if not rows:
+            return None
+        return str(rows[0].get("text", ""))
+
+    def read_toc(self, document_id: str) -> list[dict[str, object]]:
+        if self._toc_table not in self._table_names():
+            return []
+        tbl = self._db.open_table(self._toc_table)
+        where = f"document_id = {_sql_literal(document_id)}"
+        rows = tbl.search().where(where).limit(2000).to_list()
+        out: list[dict[str, object]] = [
+            {
+                "title": str(r.get("title", "")),
+                "pdf_page": int(str(r.get("pdf_page", 1))),
+                "printed_page": str(r["printed_page"]) if r.get("printed_page") not in (None, "") else None,
+                "level": int(str(r.get("level", 1))),
+            }
+            for r in rows
+        ]
+        out.sort(key=lambda e: (int(str(e["pdf_page"])), int(str(e["level"])), str(e["title"])))
+        return out
+
+
+def open_corpus_backend(
+    corpus_dir: Path,
+    *,
+    mode: BackendMode = "auto",
+    verify_manifest: bool = True,
+    hybrid: bool = True,
+    lancedb_module: Any | None = None,
+) -> RetrievalBackend:
+    """Open a deterministic retrieval backend over a built corpus directory (`Parquet` or optional `LanceDB`)."""
+    lance_dir = corpus_dir / "index.lance"
+    if mode == "lancedb":
+        if not lance_dir.exists():
+            raise FileNotFoundError(f"missing LanceDB snapshot directory: {lance_dir}")
+        return LanceDBEnvBackend(lance_dir, lancedb_module=lancedb_module)
+
+    if mode == "auto" and lance_dir.exists():
+        if lancedb_module is not None:
+            return LanceDBEnvBackend(lance_dir, lancedb_module=lancedb_module)
+        try:
+            mod = importlib.import_module("lancedb")
+        except ImportError:
+            mod = None
+        if mod is not None:
+            return LanceDBEnvBackend(lance_dir, lancedb_module=mod)
+
+    return ParquetCorpusBackend.from_corpus_dir(corpus_dir, verify_manifest=verify_manifest, hybrid=hybrid)

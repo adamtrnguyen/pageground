@@ -16,10 +16,13 @@ from typing import Any
 from pageground_core.schema import (
     BenchTask,
     ChunkRecord,
+    CorpusBundle,
     CorpusKind,
     DocumentRecord,
     PageRecord,
     SectionRecord,
+    load_sample_bundle,
+    load_tasks_file,
     validate_open_license,
 )
 
@@ -290,6 +293,148 @@ class CorpusValidationReport:
     verified_files: tuple[str, ...]
     licenses: tuple[str, ...]
     manifest_sha256: str
+
+
+_CORPUS_KINDS: dict[str, CorpusKind] = {
+    "books": "books",
+    "papers": "papers",
+    "docs": "docs",
+    "web": "web",
+}
+
+
+def _parse_corpus_kind(raw: object) -> CorpusKind:
+    cleaned = str(raw or "docs").strip().lower()
+    if cleaned not in _CORPUS_KINDS:
+        raise ValueError(f"unsupported corpus kind {raw!r}")
+    return _CORPUS_KINDS[cleaned]
+
+
+@dataclass(frozen=True)
+class BuiltCorpus:
+    """In-memory typed view of a verified Parquet open-license corpus directory."""
+
+    corpus_dir: Path
+    documents: tuple[DocumentRecord, ...]
+    pages: tuple[PageRecord, ...]
+    sections: tuple[SectionRecord, ...]
+    chunks: tuple[ChunkRecord, ...]
+    manifest_sha256: str = ""
+    lancedb_path: Path | None = None
+
+    def page_map(self) -> dict[tuple[str, int], str]:
+        return {(p.document_id, p.pdf_page): p.text for p in self.pages}
+
+    def lookup_page(self, document_id: str, pdf_page: int) -> str:
+        return self.page_map().get((document_id, pdf_page), "")
+
+    def documents_by_id(self) -> dict[str, DocumentRecord]:
+        return {d.document_id: d for d in self.documents}
+
+    def sections_for(self, document_id: str) -> tuple[SectionRecord, ...]:
+        return tuple(s for s in self.sections if s.document_id == document_id)
+
+    def to_bundle(self, tasks: Sequence[BenchTask] = ()) -> CorpusBundle:
+        return CorpusBundle(documents=self.documents, pages=self.pages, tasks=tuple(tasks))
+
+
+def load_parquet_corpus(corpus_dir: Path, *, verify_manifest: bool = True) -> BuiltCorpus:
+    """Load and SPDX-validate a built Parquet corpus (`documents`, `pages`, `sections`, `chunks`)."""
+    try:
+        import pyarrow.parquet as pq
+    except ImportError as exc:  # pragma: no cover - installed in parquet/ingest/dev extras
+        raise ImportError("Install `pageground-core[parquet]` or `pageground-core[ingest]` to load Parquet.") from exc
+
+    resolved = corpus_dir.resolve()
+    manifest_sha = ""
+    if verify_manifest and ((resolved / "build_manifest.json").is_file() or (resolved / "manifest.json").is_file()):
+        report = verify_built_corpus(resolved)
+        manifest_sha = report.manifest_sha256
+
+    docs_rows = pq.read_table(resolved / "documents.parquet").to_pylist()
+    pages_rows = pq.read_table(resolved / "pages.parquet").to_pylist()
+    sections_path = resolved / "sections.parquet"
+    chunks_path = resolved / "chunks.parquet"
+    sections_rows = pq.read_table(sections_path).to_pylist() if sections_path.is_file() else []
+    chunks_rows = pq.read_table(chunks_path).to_pylist() if chunks_path.is_file() else []
+
+    documents = tuple(
+        DocumentRecord(
+            document_id=str(r["document_id"]),
+            corpus=_parse_corpus_kind(r.get("corpus")),
+            title=str(r["title"]),
+            license=str(r["license"]),
+            source_url=str(r["source_url"]),
+            year=int(r["year"]) if r.get("year") is not None else None,
+            page_count=int(r.get("page_count") or 1),
+            has_toc=bool(r.get("has_toc", False)),
+            sha256=str(r.get("sha256") or ""),
+        )
+        for r in docs_rows
+    )
+    pages = tuple(
+        PageRecord(
+            document_id=str(r["document_id"]),
+            pdf_page=int(r["pdf_page"]),
+            text=str(r["text"]),
+            printed_page=str(r["printed_page"]) if r.get("printed_page") not in (None, "") else None,
+        )
+        for r in pages_rows
+    )
+    sections = tuple(
+        SectionRecord(
+            document_id=str(r["document_id"]),
+            anchor=str(r["anchor"]),
+            heading=str(r["heading"]),
+            level=int(r["level"]),
+            text=str(r["text"]),
+        )
+        for r in sections_rows
+    )
+    chunks = tuple(
+        ChunkRecord(
+            chunk_id=str(r["chunk_id"]),
+            document_id=str(r["document_id"]),
+            corpus=_parse_corpus_kind(r.get("corpus")),
+            text=str(r["text"]),
+            pdf_page=int(r["pdf_page"]) if r.get("pdf_page") is not None else None,
+            anchor=str(r["anchor"]) if r.get("anchor") not in (None, "") else None,
+        )
+        for r in chunks_rows
+    )
+    lance_dir = resolved / "index.lance"
+    return BuiltCorpus(
+        corpus_dir=resolved,
+        documents=documents,
+        pages=pages,
+        sections=sections,
+        chunks=chunks,
+        manifest_sha256=manifest_sha,
+        lancedb_path=lance_dir if lance_dir.exists() else None,
+    )
+
+
+def load_corpus_bundle(
+    path: Path,
+    *,
+    tasks_path: Path | None = None,
+    verify_manifest: bool = True,
+) -> CorpusBundle:
+    """Load a `CorpusBundle` from either a built Parquet corpus directory or a JSON bundle file."""
+    if path.is_dir():
+        built = load_parquet_corpus(path, verify_manifest=verify_manifest)
+        tasks = load_tasks_file(tasks_path) if tasks_path is not None else ()
+        return built.to_bundle(tasks=tasks)
+    bundle = load_sample_bundle(path)
+    if tasks_path is not None:
+        return CorpusBundle(
+            documents=bundle.documents,
+            pages=bundle.pages,
+            tasks=load_tasks_file(tasks_path),
+            web_t2=bundle.web_t2,
+            web_t3=bundle.web_t3,
+        )
+    return bundle
 
 
 def build_lancedb_index(

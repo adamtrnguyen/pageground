@@ -9,6 +9,7 @@ from collections import Counter
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 
+from pageground_core.corpus import BuiltCorpus
 from pageground_core.provenance import tokenize_words
 from pageground_core.schema import CorpusBundle, DocumentRecord, PageRecord
 from pageground_serve.abstention import (
@@ -287,6 +288,16 @@ class InMemoryCorpusStore(CorpusStore):
         embedder: Embedder | None = None,
     ) -> InMemoryCorpusStore:
         return cls(corpus, bundle.documents, bundle.pages, embedder=embedder)
+
+    @classmethod
+    def from_parquet_corpus(
+        cls,
+        built: BuiltCorpus,
+        *,
+        corpus: str = "default",
+        embedder: Embedder | None = None,
+    ) -> InMemoryCorpusStore:
+        return cls(corpus, built.documents, built.pages, embedder=embedder)
 
     def corpus_name(self) -> str:
         return self._corpus

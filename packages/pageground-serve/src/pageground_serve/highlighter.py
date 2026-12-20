@@ -7,48 +7,15 @@ import re
 from collections.abc import Callable
 from types import ModuleType
 
+from pageground_core.abstention import content_tokens
+
 _segmenter: ModuleType | None
 try:
     _segmenter = importlib.import_module("syntok.segmenter")
 except Exception:  # pragma: no cover - optional dependency
     _segmenter = None
 
-_TOKEN_RE = re.compile(r"[a-z0-9]+")
 _SENTENCE_SPLIT_RE = re.compile(r"(?<=[.!?])\s+|\n+")
-_STOPWORDS = frozenset(
-    {
-        "a",
-        "an",
-        "and",
-        "are",
-        "as",
-        "at",
-        "be",
-        "by",
-        "do",
-        "does",
-        "for",
-        "from",
-        "how",
-        "in",
-        "is",
-        "it",
-        "of",
-        "on",
-        "or",
-        "that",
-        "the",
-        "this",
-        "to",
-        "what",
-        "when",
-        "where",
-        "which",
-        "who",
-        "why",
-        "with",
-    }
-)
 
 
 def split_sentences(text: str) -> list[str]:
@@ -83,13 +50,6 @@ def best_sentence(query: str, text: str, score_fn: Callable[[str, list[str]], li
     if len(sentences) == 1:
         return sentences[0]
     return best_sentence_from(sentences, score_fn(query, sentences))
-
-
-def content_tokens(text: str) -> set[str]:
-    """Extract lowercase alphanumeric content tokens, falling back to raw tokens if all are stopwords."""
-    raw = _TOKEN_RE.findall(text.lower())
-    filtered = {tok for tok in raw if len(tok) > 1 and tok not in _STOPWORDS}
-    return filtered or set(raw)
 
 
 def best_sentence_lexical(query: str, text: str) -> str | None:

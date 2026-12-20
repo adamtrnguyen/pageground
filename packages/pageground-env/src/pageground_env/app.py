@@ -11,9 +11,15 @@ import uvicorn
 from fastapi import FastAPI, HTTPException
 from pydantic import BaseModel, Field
 
-from pageground_core.schema import CorpusBundle, WebTierDoc, load_sample_bundle
+from pageground_core.corpus import load_parquet_corpus
+from pageground_core.schema import CorpusBundle, WebTierDoc, load_sample_bundle, load_tasks_file
 from pageground_env.env import EnvAction, PageGroundOpenEnv
-from pageground_env.retrieval import BM25MemoryBackend
+from pageground_env.retrieval import (
+    BM25MemoryBackend,
+    ParquetCorpusBackend,
+    RetrievalBackend,
+    open_corpus_backend,
+)
 
 cli = typer.Typer(help="Serve the PageGround OpenEnv FastAPI server.")
 
@@ -37,9 +43,35 @@ def default_data_path() -> Path:
     return Path(__file__).resolve().parents[4] / "data" / "sample" / "mini_corpus.json"
 
 
-def create_app(bundle: CorpusBundle | None = None) -> FastAPI:
+def _resolve_bundle_and_backend(
+    bundle: CorpusBundle | None,
+    backend: RetrievalBackend | None,
+    corpus_dir: Path | None,
+    tasks_path: Path | None,
+) -> tuple[CorpusBundle, RetrievalBackend]:
+    env_corpus = os.environ.get("PAGEGROUND_CORPUS_DIR")
+    resolved_corpus_dir = corpus_dir or (Path(env_corpus) if env_corpus and bundle is None else None)
+    if resolved_corpus_dir is not None:
+        built = load_parquet_corpus(resolved_corpus_dir)
+        env_tasks = os.environ.get("PAGEGROUND_TASKS_PATH")
+        resolved_tasks = tasks_path or (Path(env_tasks) if env_tasks else None)
+        tasks = load_tasks_file(resolved_tasks) if resolved_tasks is not None else ()
+        loaded = built.to_bundle(tasks=tasks)
+        resolved_backend = backend or open_corpus_backend(resolved_corpus_dir)
+        return loaded, resolved_backend
     loaded = bundle or load_sample_bundle(default_data_path())
-    backend = BM25MemoryBackend.from_bundle(loaded)
+    resolved_backend = backend or BM25MemoryBackend.from_bundle(loaded)
+    return loaded, resolved_backend
+
+
+def create_app(
+    bundle: CorpusBundle | None = None,
+    *,
+    backend: RetrievalBackend | None = None,
+    corpus_dir: Path | None = None,
+    tasks_path: Path | None = None,
+) -> FastAPI:
+    loaded, active_backend = _resolve_bundle_and_backend(bundle, backend, corpus_dir, tasks_path)
     shared_t1: dict[str, WebTierDoc] = {}
     sessions: dict[str, PageGroundOpenEnv] = {}
 
@@ -47,19 +79,24 @@ def create_app(bundle: CorpusBundle | None = None) -> FastAPI:
 
     @app.get("/healthz")
     def healthz() -> dict[str, object]:
-        return {
+        payload: dict[str, object] = {
             "status": "ok",
+            "backend": type(active_backend).__name__,
             "documents": len(loaded.documents),
             "pages": len(loaded.pages),
             "tasks": len(loaded.tasks),
             "active_sessions": len(sessions),
             "t1_write_through_docs": len(shared_t1),
         }
+        if isinstance(active_backend, ParquetCorpusBackend):
+            payload["chunks"] = active_backend.index.chunk_count
+            payload["sections"] = len(active_backend.corpus.sections)
+        return payload
 
     @app.post("/reset")
     def reset_env(req: ResetRequest) -> dict[str, object]:
         cache = shared_t1 if req.share_write_through else {}
-        env = PageGroundOpenEnv(loaded, backend=backend, write_through_cache=cache)
+        env = PageGroundOpenEnv(loaded, backend=active_backend, write_through_cache=cache)
         try:
             obs = env.reset(task_id=req.task_id, episode_id=req.episode_id)
         except KeyError as exc:
@@ -103,10 +140,16 @@ def serve(
     host: str = typer.Option("127.0.0.1", "--host", help="Bind host (0.0.0.0 inside containers)."),
     port: int = typer.Option(7860, "--port", help="Bind port (7860 matches Hugging Face Docker Spaces)."),
     data_path: Path | None = typer.Option(None, "--data-path", help="Optional corpus bundle JSON override."),
+    corpus_dir: Path | None = typer.Option(
+        None, "--corpus-dir", help="Optional built Parquet corpus directory (e.g. `build/pageground-corpus`)."
+    ),
+    tasks_path: Path | None = typer.Option(
+        None, "--tasks-path", help="Optional task manifest JSON/JSONL paired with `--corpus-dir`."
+    ),
 ) -> None:
     """Start the PageGround OpenEnv FastAPI server."""
-    bundle = load_sample_bundle(data_path) if data_path else None
-    uvicorn.run(create_app(bundle), host=host, port=port)
+    bundle = load_sample_bundle(data_path) if data_path and corpus_dir is None else None
+    uvicorn.run(create_app(bundle, corpus_dir=corpus_dir, tasks_path=tasks_path), host=host, port=port)
 
 
 def main() -> None:
