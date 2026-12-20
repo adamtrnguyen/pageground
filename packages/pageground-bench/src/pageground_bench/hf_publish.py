@@ -9,8 +9,8 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Literal
 
-from pageground_core.corpus import chunk_page
-from pageground_core.schema import CorpusBundle, load_sample_bundle, validate_open_license
+from pageground_core.corpus import chunk_page, verify_built_corpus
+from pageground_core.schema import CorpusBundle, load_sample_bundle, load_tasks_file, validate_open_license
 
 RepoType = Literal["dataset", "space", "model"]
 
@@ -89,6 +89,22 @@ def _stage_corpus_data(bundle: CorpusBundle, dest: Path) -> int:
     return 3
 
 
+def _stage_corpus_parquet(corpus_dir: Path, dest: Path) -> int:
+    report = verify_built_corpus(corpus_dir)
+    data_dir = dest / "data"
+    data_dir.mkdir(parents=True, exist_ok=True)
+    copied = 0
+    for filename in report.verified_files:
+        shutil.copy2(corpus_dir / filename, data_dir / filename)
+        copied += 1
+    for manifest_name in ("manifest.json", "build_manifest.json", "corpus_manifest.lock.toml"):
+        src = corpus_dir / manifest_name
+        if src.is_file():
+            shutil.copy2(src, dest / manifest_name)
+            copied += 1
+    return copied
+
+
 def _stage_bench_data(bundle: CorpusBundle, dest: Path) -> int:
     task_rows = [
         {
@@ -102,6 +118,37 @@ def _stage_bench_data(bundle: CorpusBundle, dest: Path) -> int:
     ]
     _write_jsonl(dest / "data" / "dev.jsonl", task_rows)
     return 1
+
+
+def _stage_bench_tasks_file(tasks_path: Path, dest: Path, *, apply: bool) -> int:
+    tasks = load_tasks_file(tasks_path)
+    unverified = [
+        t.task_id
+        for t in tasks
+        if t.metadata.get("human_verified") is False or t.metadata.get("status") == "draft_scaffold"
+    ]
+    if unverified and apply:
+        raise ValueError(
+            f"refusing to upload {len(unverified)} unverified draft_scaffold task(s) from {tasks_path} "
+            "(human_verified=false); audit and promote splits before --apply"
+        )
+    by_split: dict[str, list[dict[str, object]]] = {}
+    for t in tasks:
+        split_name = "scaffold_draft" if unverified else t.split
+        by_split.setdefault(split_name, []).append(
+            {
+                "task_id": t.task_id,
+                "suite": t.suite,
+                "split": t.split,
+                "prompt": t.prompt,
+                "expected_json": json.dumps(dict(t.expected), ensure_ascii=False, sort_keys=True),
+                "human_verified": bool(t.metadata.get("human_verified", True)),
+                "status": str(t.metadata.get("status", "frozen")),
+            }
+        )
+    for split_name, rows in sorted(by_split.items()):
+        _write_jsonl(dest / "data" / f"{split_name}.jsonl", rows)
+    return len(by_split)
 
 
 def _ignore_build_junk(_dir: str, names: list[str]) -> set[str]:
@@ -132,6 +179,10 @@ def stage_target_dir(
     bundle: CorpusBundle,
     target: HfPublishTarget,
     staging_root: Path,
+    *,
+    corpus_dir: Path | None = None,
+    tasks_path: Path | None = None,
+    apply: bool = False,
 ) -> tuple[Path, int]:
     """Build a self-contained staging folder for TARGET and return `(dest, item_count)`."""
     if not target.card_path.is_file():
@@ -143,9 +194,13 @@ def stage_target_dir(
     shutil.copy2(target.card_path, dest / "README.md")
 
     if target.kind == "corpus":
-        extra = _stage_corpus_data(bundle, dest)
+        extra = _stage_corpus_parquet(corpus_dir, dest) if corpus_dir is not None else _stage_corpus_data(bundle, dest)
     elif target.kind == "bench":
-        extra = _stage_bench_data(bundle, dest)
+        extra = (
+            _stage_bench_tasks_file(tasks_path, dest, apply=apply)
+            if tasks_path is not None
+            else _stage_bench_data(bundle, dest)
+        )
     else:
         extra = _stage_openenv_space(repo_root, dest)
     return dest, 1 + extra
@@ -157,6 +212,8 @@ def publish_hf_artifacts(
     namespace: str,
     apply: bool = False,
     staging_root: Path | None = None,
+    corpus_dir: Path | None = None,
+    tasks_path: Path | None = None,
 ) -> list[str]:
     """Validate SPDX licenses & cards, stage self-contained HF folders, and optionally push."""
     bundle = load_sample_bundle(repo_root / "data" / "sample" / "mini_corpus.json")
@@ -165,7 +222,18 @@ def publish_hf_artifacts(
 
     targets = plan_hf_targets(repo_root, namespace=namespace)
     stage_dir = staging_root or (repo_root / "hf_staging")
-    staged = [stage_target_dir(repo_root, bundle, t, stage_dir) for t in targets]
+    staged = [
+        stage_target_dir(
+            repo_root,
+            bundle,
+            t,
+            stage_dir,
+            corpus_dir=corpus_dir,
+            tasks_path=tasks_path,
+            apply=apply,
+        )
+        for t in targets
+    ]
 
     if not apply:
         return [

@@ -12,13 +12,13 @@ from inspect_ai.dataset import MemoryDataset, Sample
 from inspect_ai.scorer import Score, Scorer, Target, mean, scorer
 from inspect_ai.solver import TaskState, generate, system_message
 
+from pageground_core.corpus import load_corpus_bundle
 from pageground_core.provenance import score_task
 from pageground_core.schema import (
     BenchTask,
     CorpusBundle,
     SplitKind,
     SuiteKind,
-    load_sample_bundle,
     parse_split,
     parse_suite,
 )
@@ -90,10 +90,13 @@ def build_suite_task(
     *,
     split: SplitKind | None = None,
     data_path: str | None = None,
+    corpus_dir: str | None = None,
+    tasks_path: str | None = None,
 ) -> Task:
-    """Build an Inspect AI `Task` for SUITE over a validated open-license corpus bundle."""
-    path = Path(data_path) if data_path else default_bundle_path()
-    bundle = load_sample_bundle(path)
+    """Build an Inspect AI `Task` for SUITE over a JSON bundle or built Parquet corpus + task manifest."""
+    source_path = Path(corpus_dir) if corpus_dir else (Path(data_path) if data_path else default_bundle_path())
+    resolved_tasks = Path(tasks_path) if tasks_path else None
+    bundle = load_corpus_bundle(source_path, tasks_path=resolved_tasks)
     selected = [t for t in bundle.tasks if t.suite == suite and (split is None or t.split == split)]
     samples = [
         Sample(
@@ -103,6 +106,7 @@ def build_suite_task(
                 "suite": t.suite,
                 "split": t.split,
                 "expected": dict(t.expected),
+                **dict(t.metadata),
             },
         )
         for t in selected
@@ -115,30 +119,59 @@ def build_suite_task(
 
 
 @task
-def abstention(split: SplitKind | None = None, data_path: str | None = None) -> Task:
+def abstention(
+    split: SplitKind | None = None,
+    data_path: str | None = None,
+    corpus_dir: str | None = None,
+    tasks_path: str | None = None,
+) -> Task:
     """Near-domain corpus hole abstention task with content-sufficiency grading."""
-    return build_suite_task("abstention", split=split, data_path=data_path)
+    return build_suite_task(
+        "abstention", split=split, data_path=data_path, corpus_dir=corpus_dir, tasks_path=tasks_path
+    )
 
 
 @task
-def coverage(split: SplitKind | None = None, data_path: str | None = None) -> Task:
+def coverage(
+    split: SplitKind | None = None,
+    data_path: str | None = None,
+    corpus_dir: str | None = None,
+    tasks_path: str | None = None,
+) -> Task:
     """Distinguish pages explaining a mechanism from citation-only bibliography mentions."""
-    return build_suite_task("coverage", split=split, data_path=data_path)
+    return build_suite_task("coverage", split=split, data_path=data_path, corpus_dir=corpus_dir, tasks_path=tasks_path)
 
 
 @task
-def factcheck(split: SplitKind | None = None, data_path: str | None = None) -> Task:
+def factcheck(
+    split: SplitKind | None = None,
+    data_path: str | None = None,
+    corpus_dir: str | None = None,
+    tasks_path: str | None = None,
+) -> Task:
     """Multi-claim verification against exact verbatim pages."""
-    return build_suite_task("factcheck", split=split, data_path=data_path)
+    return build_suite_task("factcheck", split=split, data_path=data_path, corpus_dir=corpus_dir, tasks_path=tasks_path)
 
 
 @task
-def section(split: SplitKind | None = None, data_path: str | None = None) -> Task:
+def section(
+    split: SplitKind | None = None,
+    data_path: str | None = None,
+    corpus_dir: str | None = None,
+    tasks_path: str | None = None,
+) -> Task:
     """Scoped single-document lookup when embedded TOC is absent."""
-    return build_suite_task("section", split=split, data_path=data_path)
+    return build_suite_task("section", split=split, data_path=data_path, corpus_dir=corpus_dir, tasks_path=tasks_path)
 
 
 @task
-def syntopical(split: SplitKind | None = None, data_path: str | None = None) -> Task:
+def syntopical(
+    split: SplitKind | None = None,
+    data_path: str | None = None,
+    corpus_dir: str | None = None,
+    tasks_path: str | None = None,
+) -> Task:
     """Multi-document disagreement synthesis with page-verified verbatim quotes."""
-    return build_suite_task("syntopical", split=split, data_path=data_path)
+    return build_suite_task(
+        "syntopical", split=split, data_path=data_path, corpus_dir=corpus_dir, tasks_path=tasks_path
+    )

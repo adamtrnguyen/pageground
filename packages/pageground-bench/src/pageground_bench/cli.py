@@ -8,6 +8,7 @@ from typing import Any
 
 import typer
 
+from pageground_bench.chart2 import run_chart2_scaffold, write_chart2_preview
 from pageground_bench.hf_publish import publish_hf_artifacts
 from pageground_bench.inspect_io import compare_eval_logs, summarize_eval_log
 from pageground_bench.report import (
@@ -15,6 +16,7 @@ from pageground_bench.report import (
     render_pareto_markdown,
     render_summary_markdown,
 )
+from pageground_bench.scaffold import render_suite_review_markdown, verify_scaffold
 from pageground_bench.tasks import SUITES, default_bundle_path
 from pageground_core.corpus import verify_built_corpus
 from pageground_core.reliability import ParetoPoint, pareto_frontier
@@ -274,11 +276,104 @@ def publish_hf(
     namespace: str = typer.Option("adamtrnguyen", "--namespace", help="Target Hugging Face user or org."),
     apply: bool = typer.Option(False, "--apply", help="Create/upload repos on HF Hub (defaults to local dry-run)."),
     repo_root: Path | None = typer.Option(None, "--repo-root", help="Root of the pageground repository."),
+    corpus_dir: Path | None = typer.Option(
+        None, "--corpus-dir", help="Optional built Parquet corpus directory to verify and stage instead of smoke JSONL."
+    ),
+    tasks_path: Path | None = typer.Option(
+        None, "--tasks-path", help="Optional task manifest JSON/JSONL to stage (dry-run only if human_verified=false)."
+    ),
 ) -> None:
     """Validate licenses & cards, stage HF folders, and optionally push to Hugging Face Hub."""
-    lines = publish_hf_artifacts(repo_root or Path.cwd(), namespace=namespace, apply=apply)
+    lines = publish_hf_artifacts(
+        repo_root or Path.cwd(),
+        namespace=namespace,
+        apply=apply,
+        corpus_dir=corpus_dir,
+        tasks_path=tasks_path,
+    )
     for line in lines:
         typer.echo(line)
+
+
+def cmd_verify_scaffold(
+    scaffold_path: Path = typer.Option(
+        Path("data/scaffold/open_corpus_scaffold.json"),
+        "--scaffold-path",
+        help="Path to the candidate open-corpus scaffold JSON manifest.",
+    ),
+    corpus_dir: Path = typer.Option(
+        Path("build/pageground-corpus"),
+        "--corpus-dir",
+        help="Built Parquet open-license corpus directory.",
+    ),
+    review_out: Path | None = typer.Option(
+        Path("build/preview/suite_review.md"),
+        "--review-out",
+        help="Output path for the human-audit Markdown review sheet.",
+    ),
+    as_json: bool = typer.Option(False, "--json", help="Emit machine-readable JSON summary."),
+) -> None:
+    """Verify every positive quote, oracle score, and negative hole in the open-corpus scaffold."""
+    report = verify_scaffold(scaffold_path, corpus_dir)
+    if review_out is not None:
+        review_out.parent.mkdir(parents=True, exist_ok=True)
+        review_out.write_text(render_suite_review_markdown(report), encoding="utf-8")
+    if as_json:
+        typer.echo(json.dumps(report.to_dict(), indent=2))
+    else:
+        typer.echo(
+            f"Scaffold ({report.status}, human_verified={report.human_verified}): "
+            f"{report.total_tasks} tasks, quotes={report.quotes_verified}/{report.quotes_total}, "
+            f"oracle={report.oracle_passed}/{report.total_tasks}, "
+            f"holes={report.negative_holes_verified}/{report.negative_holes_total}, "
+            f"decontam={report.holdout_decontam_sha256[:12]}"
+        )
+        if review_out is not None:
+            typer.echo(f"Review sheet: {review_out}")
+    if not report.ok:
+        for err in report.errors:
+            typer.echo(f"ERROR: {err}", err=True)
+        raise typer.Exit(code=1)
+
+
+def cmd_chart2_scaffold(
+    corpus_dir: Path = typer.Option(
+        Path("build/pageground-corpus"),
+        "--corpus-dir",
+        help="Built Parquet open-license corpus directory.",
+    ),
+    scaffold_path: Path = typer.Option(
+        Path("data/scaffold/open_corpus_scaffold.json"),
+        "--scaffold-path",
+        help="Candidate open-corpus scaffold manifest.",
+    ),
+    out_dir: Path = typer.Option(
+        Path("build/preview"),
+        "--out-dir",
+        help="Directory for gitignored local preview artifacts (`chart2_preview.{json,svg,md}`).",
+    ),
+    target_risk: float = typer.Option(0.20, "--target-risk", help="Mondrian SGR target upper-bound risk."),
+    confidence: float = typer.Option(0.95, "--confidence", help="Clopper-Pearson confidence level."),
+    as_json: bool = typer.Option(False, "--json", help="Emit summary JSON to stdout."),
+) -> None:
+    """Evaluate Chart 2 calibrated abstention arms locally over the open-license corpus scaffold."""
+    report = run_chart2_scaffold(corpus_dir, scaffold_path, target_risk=target_risk, confidence=confidence)
+    json_p, svg_p, md_p = write_chart2_preview(report, out_dir)
+    if as_json:
+        typer.echo(json.dumps(report.to_dict(), indent=2))
+        return
+    typer.echo(
+        f"Chart 2 scaffold ({report.status}, human_verified={report.human_verified}): "
+        f"n={report.n_total} ({report.n_present} present / {report.n_absent} holes)"
+    )
+    for arm in report.cv_arms:
+        c = arm.calibration
+        u95 = f"{arm.accepted_risk_u95:.4f}" if arm.accepted_risk_u95 is not None else "n/a"
+        typer.echo(
+            f"  - {arm.arm_name:22s} AUROC={c.auroc:.4f} FPR@95={c.fpr_at_95_tpr:.4f} "
+            f"R@5={c.recall_at_5_fpr:.4f} ECE={c.ece:.4f} Brier={c.brier:.4f} U95={u95}"
+        )
+    typer.echo(f"Previews: {json_p}, {svg_p}, {md_p}")
 
 
 def create_app(
@@ -296,6 +391,8 @@ def create_app(
     cli.command("compare")(cmd_compare)
     cli.command("pareto")(compute_pareto)
     cli.command("publish-hf")(publish_hf)
+    cli.command("verify-scaffold")(cmd_verify_scaffold)
+    cli.command("chart2-scaffold")(cmd_chart2_scaffold)
 
     @cli.command("build-corpus")
     def build_corpus(

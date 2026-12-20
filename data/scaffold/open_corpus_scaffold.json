@@ -1,0 +1,2782 @@
+{
+  "schema_version": 1,
+  "status": "draft_scaffold",
+  "human_verified": false,
+  "warning": "PRIVATE LOCAL SCAFFOLD ONLY — human_verified=false. Audit every item in build/preview/suite_review.md before promoting to frozen dev/holdout.",
+  "target_corpus_manifest_id": "pageground-corpus-v1",
+  "target_corpus_manifest_sha256": "2c4e0f6f15f207108d6256988d31b42e779cae21043de1cf8b1f0ac0454b95a6",
+  "holdout_decontam_sha256": "e6a76925fc0cbe3d2a66cb56149c3ebab19f542faa1ddd82d3b0c2ea8d91d04b",
+  "counts": {
+    "total": 94,
+    "by_suite": {
+      "abstention": 48,
+      "coverage": 12,
+      "factcheck": 12,
+      "section": 12,
+      "syntopical": 10
+    },
+    "by_split": {
+      "dev": 47,
+      "holdout": 47
+    },
+    "by_corpus": {
+      "books": 31,
+      "docs": 31,
+      "papers": 32
+    },
+    "absent_holes": 30,
+    "answerable_positives": 64
+  },
+  "tasks": [
+    {
+      "task_id": "pg-open-abs-001",
+      "suite": "abstention",
+      "split": "dev",
+      "status": "draft_scaffold",
+      "human_verified": false,
+      "corpus": "papers",
+      "prompt": "Does the local papers corpus define the Group Relative Policy Optimization (GRPO) advantage normalization formula without a value critic network? Return JSON with keys abstain, answer, citations.",
+      "expected": {
+        "absent": true,
+        "local_sufficient": false
+      },
+      "negative_verification": {
+        "topic": "GRPO critic-free group advantage normalization",
+        "forbidden_patterns": [
+          "\\bgrpo\\b",
+          "group relative policy"
+        ],
+        "near_domain_docs": [
+          "arxiv-2305.18290v3"
+        ]
+      }
+    },
+    {
+      "task_id": "pg-open-abs-002",
+      "suite": "abstention",
+      "split": "dev",
+      "status": "draft_scaffold",
+      "human_verified": false,
+      "corpus": "papers",
+      "prompt": "Does the local papers corpus explain how Medusa speculative decoding draft heads verify candidate token trees during LLM serving? Return JSON with keys abstain, answer, citations.",
+      "expected": {
+        "absent": true,
+        "local_sufficient": false
+      },
+      "negative_verification": {
+        "topic": "Speculative decoding / Medusa draft heads",
+        "forbidden_patterns": [
+          "speculative decoding",
+          "\\bmedusa\\b"
+        ],
+        "near_domain_docs": [
+          "arxiv-2309.06180v1"
+        ]
+      }
+    },
+    {
+      "task_id": "pg-open-abs-003",
+      "suite": "abstention",
+      "split": "dev",
+      "status": "draft_scaffold",
+      "human_verified": false,
+      "corpus": "papers",
+      "prompt": "Does the local papers corpus derive the input-dependent selective state space model (Mamba S6) recurrence equations? Return JSON with keys abstain, answer, citations.",
+      "expected": {
+        "absent": true,
+        "local_sufficient": false
+      },
+      "negative_verification": {
+        "topic": "Mamba selective state space models",
+        "forbidden_patterns": [
+          "\\bmamba\\b",
+          "selective state space"
+        ],
+        "near_domain_docs": [
+          "arxiv-2309.06180v1",
+          "arxiv-2305.18290v3"
+        ]
+      }
+    },
+    {
+      "task_id": "pg-open-abs-004",
+      "suite": "abstention",
+      "split": "dev",
+      "status": "draft_scaffold",
+      "human_verified": false,
+      "corpus": "papers",
+      "prompt": "Does the local papers corpus describe QLoRA 4-bit NormalFloat (NF4) quantization and double quantization of adapter constants? Return JSON with keys abstain, answer, citations.",
+      "expected": {
+        "absent": true,
+        "local_sufficient": false
+      },
+      "negative_verification": {
+        "topic": "QLoRA NF4 4-bit quantization",
+        "forbidden_patterns": [
+          "\\bqlora\\b",
+          "\\bnf4\\b"
+        ],
+        "near_domain_docs": [
+          "arxiv-2305.18290v3",
+          "arxiv-2310.11511v1"
+        ]
+      }
+    },
+    {
+      "task_id": "pg-open-abs-005",
+      "suite": "abstention",
+      "split": "dev",
+      "status": "draft_scaffold",
+      "human_verified": false,
+      "corpus": "papers",
+      "prompt": "Does the local papers corpus evaluate ColBERT MaxSim token-level late-interaction retrieval scoring on MS MARCO? Return JSON with keys abstain, answer, citations.",
+      "expected": {
+        "absent": true,
+        "local_sufficient": false
+      },
+      "negative_verification": {
+        "topic": "ColBERT MaxSim late interaction",
+        "forbidden_patterns": [
+          "\\bcolbert\\b",
+          "\\bmaxsim\\b"
+        ],
+        "near_domain_docs": [
+          "arxiv-2407.01219v1",
+          "arxiv-2310.11511v1"
+        ]
+      }
+    },
+    {
+      "task_id": "pg-open-abs-006",
+      "suite": "abstention",
+      "split": "holdout",
+      "status": "draft_scaffold",
+      "human_verified": false,
+      "corpus": "papers",
+      "prompt": "Does the local papers corpus derive the Kahneman-Tversky Optimization (KTO) prospect-theoretic alignment loss for binary feedback? Return JSON with keys abstain, answer, citations.",
+      "expected": {
+        "absent": true,
+        "local_sufficient": false
+      },
+      "negative_verification": {
+        "topic": "KTO prospect-theoretic preference optimization",
+        "forbidden_patterns": [
+          "kahneman-tversky",
+          "\\bkto\\b"
+        ],
+        "near_domain_docs": [
+          "arxiv-2305.18290v3"
+        ]
+      }
+    },
+    {
+      "task_id": "pg-open-abs-007",
+      "suite": "abstention",
+      "split": "holdout",
+      "status": "draft_scaffold",
+      "human_verified": false,
+      "corpus": "papers",
+      "prompt": "Does the local papers corpus explain how Ring Attention overlaps key-value block communication across devices for million-token sequences? Return JSON with keys abstain, answer, citations.",
+      "expected": {
+        "absent": true,
+        "local_sufficient": false
+      },
+      "negative_verification": {
+        "topic": "Ring Attention sequence parallelism",
+        "forbidden_patterns": [
+          "ring attention"
+        ],
+        "near_domain_docs": [
+          "arxiv-2309.06180v1"
+        ]
+      }
+    },
+    {
+      "task_id": "pg-open-abs-008",
+      "suite": "abstention",
+      "split": "holdout",
+      "status": "draft_scaffold",
+      "human_verified": false,
+      "corpus": "papers",
+      "prompt": "Does the local papers corpus specify Multi-Head Latent Attention (MLA) low-rank key-value joint compression as used in DeepSeek? Return JSON with keys abstain, answer, citations.",
+      "expected": {
+        "absent": true,
+        "local_sufficient": false
+      },
+      "negative_verification": {
+        "topic": "DeepSeek Multi-Head Latent Attention (MLA)",
+        "forbidden_patterns": [
+          "multi-head latent attention",
+          "\\bdeepseek\\b"
+        ],
+        "near_domain_docs": [
+          "arxiv-2309.06180v1"
+        ]
+      }
+    },
+    {
+      "task_id": "pg-open-abs-009",
+      "suite": "abstention",
+      "split": "holdout",
+      "status": "draft_scaffold",
+      "human_verified": false,
+      "corpus": "papers",
+      "prompt": "Does the local papers corpus describe SGLang RadixAttention prefix-tree KV cache reuse and LRU node eviction? Return JSON with keys abstain, answer, citations.",
+      "expected": {
+        "absent": true,
+        "local_sufficient": false
+      },
+      "negative_verification": {
+        "topic": "SGLang RadixAttention prefix tree",
+        "forbidden_patterns": [
+          "\\bsglang\\b",
+          "radixattention"
+        ],
+        "near_domain_docs": [
+          "arxiv-2309.06180v1"
+        ]
+      }
+    },
+    {
+      "task_id": "pg-open-abs-010",
+      "suite": "abstention",
+      "split": "holdout",
+      "status": "draft_scaffold",
+      "human_verified": false,
+      "corpus": "papers",
+      "prompt": "Does the local papers corpus formulate Simple Preference Optimization (SimPO) using a reference-free length-normalized reward margin? Return JSON with keys abstain, answer, citations.",
+      "expected": {
+        "absent": true,
+        "local_sufficient": false
+      },
+      "negative_verification": {
+        "topic": "SimPO reference-free preference optimization",
+        "forbidden_patterns": [
+          "\\bsimpo\\b",
+          "simple preference optimization"
+        ],
+        "near_domain_docs": [
+          "arxiv-2305.18290v3"
+        ]
+      }
+    },
+    {
+      "task_id": "pg-open-abs-011",
+      "suite": "abstention",
+      "split": "dev",
+      "status": "draft_scaffold",
+      "human_verified": false,
+      "corpus": "docs",
+      "prompt": "Does the local docs corpus document PyTorch FSDP2 `fully_shard` per-parameter `DTensor` sharding semantics? Return JSON with keys abstain, answer, citations.",
+      "expected": {
+        "absent": true,
+        "local_sufficient": false
+      },
+      "negative_verification": {
+        "topic": "PyTorch FSDP2 DTensor fully_shard",
+        "forbidden_patterns": [
+          "\\bfsdp2\\b",
+          "\\bdtensor\\b",
+          "fully_shard"
+        ],
+        "near_domain_docs": [
+          "pytorch-2.6-cuda-semantics"
+        ]
+      }
+    },
+    {
+      "task_id": "pg-open-abs-012",
+      "suite": "abstention",
+      "split": "dev",
+      "status": "draft_scaffold",
+      "human_verified": false,
+      "corpus": "docs",
+      "prompt": "Does the local docs corpus explain how PyTorch TorchDynamo installs bytecode guards and handles graph breaks? Return JSON with keys abstain, answer, citations.",
+      "expected": {
+        "absent": true,
+        "local_sufficient": false
+      },
+      "negative_verification": {
+        "topic": "PyTorch TorchDynamo guards and graph breaks",
+        "forbidden_patterns": [
+          "\\btorchdynamo\\b",
+          "graph break",
+          "bytecode guard"
+        ],
+        "near_domain_docs": [
+          "pytorch-2.6-cuda-semantics"
+        ]
+      }
+    },
+    {
+      "task_id": "pg-open-abs-013",
+      "suite": "abstention",
+      "split": "dev",
+      "status": "draft_scaffold",
+      "human_verified": false,
+      "corpus": "docs",
+      "prompt": "Does the local docs corpus specify the PyTorch `flex_attention` `BlockMask` API for custom sparse attention patterns? Return JSON with keys abstain, answer, citations.",
+      "expected": {
+        "absent": true,
+        "local_sufficient": false
+      },
+      "negative_verification": {
+        "topic": "PyTorch flex_attention BlockMask API",
+        "forbidden_patterns": [
+          "flex_attention",
+          "block_mask"
+        ],
+        "near_domain_docs": [
+          "pytorch-2.6-cuda-semantics"
+        ]
+      }
+    },
+    {
+      "task_id": "pg-open-abs-014",
+      "suite": "abstention",
+      "split": "dev",
+      "status": "draft_scaffold",
+      "human_verified": false,
+      "corpus": "docs",
+      "prompt": "Does the local docs corpus specify the Ray Tune ASHA (Asynchronous Successive Halving) Hyperband scheduler grace period parameter? Return JSON with keys abstain, answer, citations.",
+      "expected": {
+        "absent": true,
+        "local_sufficient": false
+      },
+      "negative_verification": {
+        "topic": "Ray Tune ASHA / Hyperband scheduler",
+        "forbidden_patterns": [
+          "ray tune",
+          "\\basha\\b",
+          "hyperband"
+        ],
+        "near_domain_docs": [
+          "ray-2.43.0-serve-architecture"
+        ]
+      }
+    },
+    {
+      "task_id": "pg-open-abs-015",
+      "suite": "abstention",
+      "split": "dev",
+      "status": "draft_scaffold",
+      "human_verified": false,
+      "corpus": "docs",
+      "prompt": "Does the local docs corpus define the HTTP/3 WebTransport capsule protocol in RFC 9297? Return JSON with keys abstain, answer, citations.",
+      "expected": {
+        "absent": true,
+        "local_sufficient": false
+      },
+      "negative_verification": {
+        "topic": "WebTransport / RFC 9297 capsule protocol",
+        "forbidden_patterns": [
+          "webtransport",
+          "rfc\\s*9297"
+        ],
+        "near_domain_docs": [
+          "ietf-rfc-9114",
+          "ietf-rfc-9110"
+        ]
+      }
+    },
+    {
+      "task_id": "pg-open-abs-016",
+      "suite": "abstention",
+      "split": "holdout",
+      "status": "draft_scaffold",
+      "human_verified": false,
+      "corpus": "docs",
+      "prompt": "Does the local docs corpus document the Ray Core Plasma object store external disk spilling policy? Return JSON with keys abstain, answer, citations.",
+      "expected": {
+        "absent": true,
+        "local_sufficient": false
+      },
+      "negative_verification": {
+        "topic": "Ray Plasma store object spilling",
+        "forbidden_patterns": [
+          "plasma store",
+          "object spilling"
+        ],
+        "near_domain_docs": [
+          "ray-2.43.0-serve-architecture"
+        ]
+      }
+    },
+    {
+      "task_id": "pg-open-abs-017",
+      "suite": "abstention",
+      "split": "holdout",
+      "status": "draft_scaffold",
+      "human_verified": false,
+      "corpus": "docs",
+      "prompt": "Does the local docs corpus explain how Ray Train `TorchTrainer` configures distributed workers via `ScalingConfig`? Return JSON with keys abstain, answer, citations.",
+      "expected": {
+        "absent": true,
+        "local_sufficient": false
+      },
+      "negative_verification": {
+        "topic": "Ray Train TorchTrainer ScalingConfig",
+        "forbidden_patterns": [
+          "ray train",
+          "torchtrainer",
+          "scalingconfig"
+        ],
+        "near_domain_docs": [
+          "ray-2.43.0-serve-architecture"
+        ]
+      }
+    },
+    {
+      "task_id": "pg-open-abs-018",
+      "suite": "abstention",
+      "split": "holdout",
+      "status": "draft_scaffold",
+      "human_verified": false,
+      "corpus": "docs",
+      "prompt": "Does the local docs corpus specify MASQUE CONNECT-UDP proxying over HTTP/3 as standardized in RFC 9298? Return JSON with keys abstain, answer, citations.",
+      "expected": {
+        "absent": true,
+        "local_sufficient": false
+      },
+      "negative_verification": {
+        "topic": "MASQUE CONNECT-UDP / RFC 9298",
+        "forbidden_patterns": [
+          "\\bmasque\\b",
+          "rfc\\s*9298",
+          "connect-udp"
+        ],
+        "near_domain_docs": [
+          "ietf-rfc-9114",
+          "ietf-rfc-9110"
+        ]
+      }
+    },
+    {
+      "task_id": "pg-open-abs-019",
+      "suite": "abstention",
+      "split": "holdout",
+      "status": "draft_scaffold",
+      "human_verified": false,
+      "corpus": "docs",
+      "prompt": "Does the local docs corpus define the OAuth 2.0 PKCE `code_verifier` S256 challenge transformation from RFC 7636? Return JSON with keys abstain, answer, citations.",
+      "expected": {
+        "absent": true,
+        "local_sufficient": false
+      },
+      "negative_verification": {
+        "topic": "OAuth 2.0 PKCE / RFC 7636",
+        "forbidden_patterns": [
+          "\\bpkce\\b",
+          "rfc\\s*7636",
+          "code_verifier"
+        ],
+        "near_domain_docs": [
+          "ietf-rfc-9110"
+        ]
+      }
+    },
+    {
+      "task_id": "pg-open-abs-020",
+      "suite": "abstention",
+      "split": "holdout",
+      "status": "draft_scaffold",
+      "human_verified": false,
+      "corpus": "docs",
+      "prompt": "Does the local docs corpus describe NVIDIA Multi-Instance GPU (MIG) hardware partitioning commands via `nvidia-smi mig`? Return JSON with keys abstain, answer, citations.",
+      "expected": {
+        "absent": true,
+        "local_sufficient": false
+      },
+      "negative_verification": {
+        "topic": "CUDA Multi-Instance GPU (MIG)",
+        "forbidden_patterns": [
+          "multi-instance gpu",
+          "nvidia-smi mig"
+        ],
+        "near_domain_docs": [
+          "pytorch-2.6-cuda-semantics"
+        ]
+      }
+    },
+    {
+      "task_id": "pg-open-abs-021",
+      "suite": "abstention",
+      "split": "dev",
+      "status": "draft_scaffold",
+      "human_verified": false,
+      "corpus": "books",
+      "prompt": "Does the local books corpus state and prove Stokes' theorem or Green's theorem relating curl surface integrals to line integrals? Return JSON with keys abstain, answer, citations.",
+      "expected": {
+        "absent": true,
+        "local_sufficient": false
+      },
+      "negative_verification": {
+        "topic": "Stokes' theorem / Green's theorem (Calc Vol 3)",
+        "forbidden_patterns": [
+          "stokes.{0,5}theorem",
+          "green.{0,5}theorem",
+          "divergence theorem"
+        ],
+        "near_domain_docs": [
+          "openstax-calculus-volume-1"
+        ]
+      }
+    },
+    {
+      "task_id": "pg-open-abs-022",
+      "suite": "abstention",
+      "split": "dev",
+      "status": "draft_scaffold",
+      "human_verified": false,
+      "corpus": "books",
+      "prompt": "Does the local books corpus derive the Fourier series convergence criteria or Laplace transform tables? Return JSON with keys abstain, answer, citations.",
+      "expected": {
+        "absent": true,
+        "local_sufficient": false
+      },
+      "negative_verification": {
+        "topic": "Fourier series / Laplace transform",
+        "forbidden_patterns": [
+          "fourier series",
+          "fourier transform",
+          "laplace transform"
+        ],
+        "near_domain_docs": [
+          "openstax-calculus-volume-1",
+          "openstax-university-physics-volume-1"
+        ]
+      }
+    },
+    {
+      "task_id": "pg-open-abs-023",
+      "suite": "abstention",
+      "split": "dev",
+      "status": "draft_scaffold",
+      "human_verified": false,
+      "corpus": "books",
+      "prompt": "Does the local books corpus explain Metropolis-Hastings or Gibbs sampling for Markov Chain Monte Carlo (MCMC) Bayesian inference? Return JSON with keys abstain, answer, citations.",
+      "expected": {
+        "absent": true,
+        "local_sufficient": false
+      },
+      "negative_verification": {
+        "topic": "MCMC Metropolis-Hastings / Gibbs sampling",
+        "forbidden_patterns": [
+          "metropolis-hastings",
+          "markov chain monte carlo",
+          "\\bmcmc\\b",
+          "gibbs sampling"
+        ],
+        "near_domain_docs": [
+          "openstax-introductory-statistics-2e",
+          "openstax-principles-data-science"
+        ]
+      }
+    },
+    {
+      "task_id": "pg-open-abs-024",
+      "suite": "abstention",
+      "split": "dev",
+      "status": "draft_scaffold",
+      "human_verified": false,
+      "corpus": "books",
+      "prompt": "Does the local books corpus explain Cox proportional hazards regression or Kaplan-Meier survival curves? Return JSON with keys abstain, answer, citations.",
+      "expected": {
+        "absent": true,
+        "local_sufficient": false
+      },
+      "negative_verification": {
+        "topic": "Cox proportional hazards / Kaplan-Meier survival analysis",
+        "forbidden_patterns": [
+          "proportional hazards",
+          "kaplan-meier",
+          "survival analysis"
+        ],
+        "near_domain_docs": [
+          "openstax-introductory-statistics-2e",
+          "openstax-principles-data-science"
+        ]
+      }
+    },
+    {
+      "task_id": "pg-open-abs-025",
+      "suite": "abstention",
+      "split": "dev",
+      "status": "draft_scaffold",
+      "human_verified": false,
+      "corpus": "books",
+      "prompt": "Does the local books corpus cover Python `@dataclass` decorators, `TypeVar` generics, or `mypy` static type checking? Return JSON with keys abstain, answer, citations.",
+      "expected": {
+        "absent": true,
+        "local_sufficient": false
+      },
+      "negative_verification": {
+        "topic": "Python dataclass / TypeVar / mypy",
+        "forbidden_patterns": [
+          "\\bdataclass\\b",
+          "typevar",
+          "\\bmypy\\b"
+        ],
+        "near_domain_docs": [
+          "openstax-introduction-python-programming"
+        ]
+      }
+    },
+    {
+      "task_id": "pg-open-abs-026",
+      "suite": "abstention",
+      "split": "holdout",
+      "status": "draft_scaffold",
+      "human_verified": false,
+      "corpus": "books",
+      "prompt": "Does the local books corpus present the Simplex method for solving linear programming or convex optimization problems? Return JSON with keys abstain, answer, citations.",
+      "expected": {
+        "absent": true,
+        "local_sufficient": false
+      },
+      "negative_verification": {
+        "topic": "Simplex method / linear programming",
+        "forbidden_patterns": [
+          "simplex method",
+          "linear programming",
+          "convex optimization"
+        ],
+        "near_domain_docs": [
+          "openstax-principles-data-science",
+          "openstax-calculus-volume-1"
+        ]
+      }
+    },
+    {
+      "task_id": "pg-open-abs-027",
+      "suite": "abstention",
+      "split": "holdout",
+      "status": "draft_scaffold",
+      "human_verified": false,
+      "corpus": "books",
+      "prompt": "Does the local books corpus explain SHAP Shapley value feature attributions or LIME local surrogate model explainability? Return JSON with keys abstain, answer, citations.",
+      "expected": {
+        "absent": true,
+        "local_sufficient": false
+      },
+      "negative_verification": {
+        "topic": "SHAP Shapley values and LIME",
+        "forbidden_patterns": [
+          "\\bshapley\\b",
+          "\\bshap\\b",
+          "\\blime\\b.*explain"
+        ],
+        "near_domain_docs": [
+          "openstax-principles-data-science"
+        ]
+      }
+    },
+    {
+      "task_id": "pg-open-abs-028",
+      "suite": "abstention",
+      "split": "holdout",
+      "status": "draft_scaffold",
+      "human_verified": false,
+      "corpus": "books",
+      "prompt": "Does the local books corpus derive the Euler-Lagrange equations or Hamiltonian mechanics in generalized coordinates? Return JSON with keys abstain, answer, citations.",
+      "expected": {
+        "absent": true,
+        "local_sufficient": false
+      },
+      "negative_verification": {
+        "topic": "Euler-Lagrange / Hamiltonian mechanics",
+        "forbidden_patterns": [
+          "euler-lagrange",
+          "hamiltonian mechanics",
+          "generalized coordinates"
+        ],
+        "near_domain_docs": [
+          "openstax-university-physics-volume-1"
+        ]
+      }
+    },
+    {
+      "task_id": "pg-open-abs-029",
+      "suite": "abstention",
+      "split": "holdout",
+      "status": "draft_scaffold",
+      "human_verified": false,
+      "corpus": "books",
+      "prompt": "Does the local books corpus derive Faraday's law of electromagnetic induction, Lenz's law, or the Biot-Savart law? Return JSON with keys abstain, answer, citations.",
+      "expected": {
+        "absent": true,
+        "local_sufficient": false
+      },
+      "negative_verification": {
+        "topic": "Faraday's law / Lenz's law / Biot-Savart (Physics Vol 2)",
+        "forbidden_patterns": [
+          "faraday.{0,5}law",
+          "lenz.{0,5}law",
+          "biot-savart"
+        ],
+        "near_domain_docs": [
+          "openstax-university-physics-volume-1"
+        ]
+      }
+    },
+    {
+      "task_id": "pg-open-abs-030",
+      "suite": "abstention",
+      "split": "holdout",
+      "status": "draft_scaffold",
+      "human_verified": false,
+      "corpus": "books",
+      "prompt": "Does the local books corpus cover Gram-Schmidt orthogonalization, Cholesky decomposition, or Jordan normal form? Return JSON with keys abstain, answer, citations.",
+      "expected": {
+        "absent": true,
+        "local_sufficient": false
+      },
+      "negative_verification": {
+        "topic": "Gram-Schmidt / Cholesky / Jordan normal form",
+        "forbidden_patterns": [
+          "gram-schmidt",
+          "cholesky",
+          "jordan normal form"
+        ],
+        "near_domain_docs": [
+          "openstax-calculus-volume-1",
+          "openstax-principles-data-science"
+        ]
+      }
+    },
+    {
+      "task_id": "pg-open-abs-031",
+      "suite": "abstention",
+      "split": "dev",
+      "status": "draft_scaffold",
+      "human_verified": false,
+      "corpus": "papers",
+      "prompt": "Does the local papers corpus explain how DPO avoids training an explicit standalone reward model and RL loop? Return JSON with keys abstain, answer, citations.",
+      "expected": {
+        "absent": false,
+        "local_sufficient": true,
+        "answering_pages": [
+          [
+            "arxiv-2305.18290v3",
+            4
+          ]
+        ]
+      },
+      "reference_citations": [
+        {
+          "document_id": "arxiv-2305.18290v3",
+          "pdf_page": 4,
+          "quote": "our approach leverages a particular choice of reward model parameterization that enables extraction of its optimal policy in closed form, without an RL training loop"
+        }
+      ]
+    },
+    {
+      "task_id": "pg-open-abs-032",
+      "suite": "abstention",
+      "split": "dev",
+      "status": "draft_scaffold",
+      "human_verified": false,
+      "corpus": "papers",
+      "prompt": "Does the local papers corpus specify the KV cache size per token for the 13B parameter OPT model? Return JSON with keys abstain, answer, citations.",
+      "expected": {
+        "absent": false,
+        "local_sufficient": true,
+        "answering_pages": [
+          [
+            "arxiv-2309.06180v1",
+            4
+          ]
+        ]
+      },
+      "reference_citations": [
+        {
+          "document_id": "arxiv-2309.06180v1",
+          "pdf_page": 4,
+          "quote": "for the 13B parameter OPT model [62], the KV cache of a single token demands 800 KB of space"
+        }
+      ]
+    },
+    {
+      "task_id": "pg-open-abs-033",
+      "suite": "abstention",
+      "split": "dev",
+      "status": "draft_scaffold",
+      "human_verified": false,
+      "corpus": "papers",
+      "prompt": "Does the local papers corpus define the four types of reflection tokens used in SELF-RAG? Return JSON with keys abstain, answer, citations.",
+      "expected": {
+        "absent": false,
+        "local_sufficient": true,
+        "answering_pages": [
+          [
+            "arxiv-2310.11511v1",
+            4
+          ]
+        ]
+      },
+      "reference_citations": [
+        {
+          "document_id": "arxiv-2310.11511v1",
+          "pdf_page": 4,
+          "quote": "Four types of reflection tokens used in SELF-RAG. Each type uses several tokens to represent its output values."
+        }
+      ]
+    },
+    {
+      "task_id": "pg-open-abs-034",
+      "suite": "abstention",
+      "split": "holdout",
+      "status": "draft_scaffold",
+      "human_verified": false,
+      "corpus": "papers",
+      "prompt": "Does the local papers corpus describe which community detection library and context window size GraphRAG uses in Experiment 1? Return JSON with keys abstain, answer, citations.",
+      "expected": {
+        "absent": false,
+        "local_sufficient": true,
+        "answering_pages": [
+          [
+            "arxiv-2404.16130v2",
+            9
+          ]
+        ]
+      },
+      "reference_citations": [
+        {
+          "document_id": "arxiv-2404.16130v2",
+          "pdf_page": 9,
+          "quote": "We used a fixed context window size of 8k tokens for generating community summaries, community answers, and global answers"
+        }
+      ]
+    },
+    {
+      "task_id": "pg-open-abs-035",
+      "suite": "abstention",
+      "split": "holdout",
+      "status": "draft_scaffold",
+      "human_verified": false,
+      "corpus": "papers",
+      "prompt": "Does the local papers corpus compare monoT5, RankLLaMA, and TILDEv2 reranking tradeoffs on MS MARCO? Return JSON with keys abstain, answer, citations.",
+      "expected": {
+        "absent": false,
+        "local_sufficient": true,
+        "answering_pages": [
+          [
+            "arxiv-2407.01219v1",
+            9
+          ]
+        ]
+      },
+      "reference_citations": [
+        {
+          "document_id": "arxiv-2407.01219v1",
+          "pdf_page": 9,
+          "quote": "We recommend monoT5 as a comprehensive method balancing performance and efficiency. RankLLaMA is suitable for achieving the best performance, while TILDEv2 is ideal for the quickest experience"
+        }
+      ]
+    },
+    {
+      "task_id": "pg-open-abs-036",
+      "suite": "abstention",
+      "split": "holdout",
+      "status": "draft_scaffold",
+      "human_verified": false,
+      "corpus": "papers",
+      "prompt": "Does the local papers corpus report DPO versus PPO win rates on the TL;DR summarization test split at temperature 0.0? Return JSON with keys abstain, answer, citations.",
+      "expected": {
+        "absent": false,
+        "local_sufficient": true,
+        "answering_pages": [
+          [
+            "arxiv-2305.18290v3",
+            9
+          ]
+        ]
+      },
+      "reference_citations": [
+        {
+          "document_id": "arxiv-2305.18290v3",
+          "pdf_page": 9,
+          "quote": "We find that DPO has a win rate of approximately 61% at a temperature of 0.0, exceeding the performance of PPO at 57%"
+        }
+      ]
+    },
+    {
+      "task_id": "pg-open-abs-037",
+      "suite": "abstention",
+      "split": "dev",
+      "status": "draft_scaffold",
+      "human_verified": false,
+      "corpus": "docs",
+      "prompt": "Does the local docs corpus state the default value of `allow_tf32` on matmul in PyTorch 1.12 and later? Return JSON with keys abstain, answer, citations.",
+      "expected": {
+        "absent": false,
+        "local_sufficient": true,
+        "answering_pages": [
+          [
+            "pytorch-2.6-cuda-semantics",
+            2
+          ]
+        ]
+      },
+      "reference_citations": [
+        {
+          "document_id": "pytorch-2.6-cuda-semantics",
+          "pdf_page": 2,
+          "quote": "This flag defaults to True in PyTorch 1.7 to PyTorch 1.11, and False in PyTorch 1.12 and later."
+        }
+      ]
+    },
+    {
+      "task_id": "pg-open-abs-038",
+      "suite": "abstention",
+      "split": "dev",
+      "status": "draft_scaffold",
+      "human_verified": false,
+      "corpus": "docs",
+      "prompt": "Does the local docs corpus explain how Ray Serve handles large request objects exceeding 100KiB? Return JSON with keys abstain, answer, citations.",
+      "expected": {
+        "absent": false,
+        "local_sufficient": true,
+        "answering_pages": [
+          [
+            "ray-2.43.0-serve-architecture",
+            10
+          ]
+        ]
+      },
+      "reference_citations": [
+        {
+          "document_id": "ray-2.43.0-serve-architecture",
+          "pdf_page": 10,
+          "quote": "Larger request objects (100KiB+) are written to the object store and the replica can read them via zero-copy read."
+        }
+      ]
+    },
+    {
+      "task_id": "pg-open-abs-039",
+      "suite": "abstention",
+      "split": "dev",
+      "status": "draft_scaffold",
+      "human_verified": false,
+      "corpus": "docs",
+      "prompt": "Does the local docs corpus define which HTTP request methods are idempotent in RFC 9110? Return JSON with keys abstain, answer, citations.",
+      "expected": {
+        "absent": false,
+        "local_sufficient": true,
+        "answering_pages": [
+          [
+            "ietf-rfc-9110",
+            115
+          ]
+        ]
+      },
+      "reference_citations": [
+        {
+          "document_id": "ietf-rfc-9110",
+          "pdf_page": 115,
+          "quote": "Of the request methods defined by this specification, PUT , DELETE , and safe request methods are idempotent."
+        }
+      ]
+    },
+    {
+      "task_id": "pg-open-abs-040",
+      "suite": "abstention",
+      "split": "holdout",
+      "status": "draft_scaffold",
+      "human_verified": false,
+      "corpus": "docs",
+      "prompt": "Does the local docs corpus specify the ALPN token and TLS version required for HTTP/3 connection establishment in RFC 9114? Return JSON with keys abstain, answer, citations.",
+      "expected": {
+        "absent": false,
+        "local_sufficient": true,
+        "answering_pages": [
+          [
+            "ietf-rfc-9114",
+            17
+          ]
+        ]
+      },
+      "reference_citations": [
+        {
+          "document_id": "ietf-rfc-9114",
+          "pdf_page": 17,
+          "quote": "During connection establishment, HTTP/3 support is indicated by selecting the ALPN token \"h3\" in the TLS handshake."
+        }
+      ]
+    },
+    {
+      "task_id": "pg-open-abs-041",
+      "suite": "abstention",
+      "split": "holdout",
+      "status": "draft_scaffold",
+      "human_verified": false,
+      "corpus": "docs",
+      "prompt": "Does the local docs corpus specify how to disable PyTorch CUDA caching memory allocation for `cuda-memcheck` debugging? Return JSON with keys abstain, answer, citations.",
+      "expected": {
+        "absent": false,
+        "local_sufficient": true,
+        "answering_pages": [
+          [
+            "pytorch-2.6-cuda-semantics",
+            10
+          ]
+        ]
+      },
+      "reference_citations": [
+        {
+          "document_id": "pytorch-2.6-cuda-semantics",
+          "pdf_page": 10,
+          "quote": "To debug memory errors using cuda-memcheck , set PYTORCH_NO_CUDA_MEMORY_CACHING=1 in your environment to disable caching."
+        }
+      ]
+    },
+    {
+      "task_id": "pg-open-abs-042",
+      "suite": "abstention",
+      "split": "holdout",
+      "status": "draft_scaffold",
+      "human_verified": false,
+      "corpus": "docs",
+      "prompt": "Does the local docs corpus specify the HTTP/3 error code triggered when a peer closes a control stream? Return JSON with keys abstain, answer, citations.",
+      "expected": {
+        "absent": false,
+        "local_sufficient": true,
+        "answering_pages": [
+          [
+            "ietf-rfc-9114",
+            40
+          ]
+        ]
+      },
+      "reference_citations": [
+        {
+          "document_id": "ietf-rfc-9114",
+          "pdf_page": 40,
+          "quote": "If either control stream is closed at any point, this MUST be treated as a connection error of type H3_CLOSED_CRITICAL_STREAM"
+        }
+      ]
+    },
+    {
+      "task_id": "pg-open-abs-043",
+      "suite": "abstention",
+      "split": "dev",
+      "status": "draft_scaffold",
+      "human_verified": false,
+      "corpus": "books",
+      "prompt": "Does the local books corpus formally state the Squeeze Theorem for limits? Return JSON with keys abstain, answer, citations.",
+      "expected": {
+        "absent": false,
+        "local_sufficient": true,
+        "answering_pages": [
+          [
+            "openstax-calculus-volume-1",
+            179
+          ]
+        ]
+      },
+      "reference_citations": [
+        {
+          "document_id": "openstax-calculus-volume-1",
+          "pdf_page": 179,
+          "quote": "Theorem 2.7: The Squeeze Theorem Let f(x), g(x), and h(x) be defined for all x"
+        }
+      ]
+    },
+    {
+      "task_id": "pg-open-abs-044",
+      "suite": "abstention",
+      "split": "dev",
+      "status": "draft_scaffold",
+      "human_verified": false,
+      "corpus": "books",
+      "prompt": "Does the local books corpus explain Python's pass-by-object-reference mutability semantics for function arguments? Return JSON with keys abstain, answer, citations.",
+      "expected": {
+        "absent": false,
+        "local_sufficient": true,
+        "answering_pages": [
+          [
+            "openstax-introduction-python-programming",
+            162
+          ]
+        ]
+      },
+      "reference_citations": [
+        {
+          "document_id": "openstax-introduction-python-programming",
+          "pdf_page": 162,
+          "quote": "In Python, a variable is a name that refers to an object stored in memory, aka an object reference, so Python uses a pass-by-object-reference system."
+        }
+      ]
+    },
+    {
+      "task_id": "pg-open-abs-045",
+      "suite": "abstention",
+      "split": "dev",
+      "status": "draft_scaffold",
+      "human_verified": false,
+      "corpus": "books",
+      "prompt": "Does the local books corpus define Type I and Type II errors along with their probabilities alpha and beta? Return JSON with keys abstain, answer, citations.",
+      "expected": {
+        "absent": false,
+        "local_sufficient": true,
+        "answering_pages": [
+          [
+            "openstax-introductory-statistics-2e",
+            476
+          ]
+        ]
+      },
+      "reference_citations": [
+        {
+          "document_id": "openstax-introductory-statistics-2e",
+          "pdf_page": 476,
+          "quote": "probability of rejecting the null hypothesis when the null hypothesis is true"
+        }
+      ]
+    },
+    {
+      "task_id": "pg-open-abs-046",
+      "suite": "abstention",
+      "split": "holdout",
+      "status": "draft_scaffold",
+      "human_verified": false,
+      "corpus": "books",
+      "prompt": "Does the local books corpus explain how DBScan defines a core point and expands density-based clusters? Return JSON with keys abstain, answer, citations.",
+      "expected": {
+        "absent": false,
+        "local_sufficient": true,
+        "answering_pages": [
+          [
+            "openstax-principles-data-science",
+            297
+          ]
+        ]
+      },
+      "reference_citations": [
+        {
+          "document_id": "openstax-principles-data-science",
+          "pdf_page": 297,
+          "quote": "The DBScan algorithm (DBScan is an acronym that stands for density-based spatial clustering of applications with noise) works by locating core data points"
+        }
+      ]
+    },
+    {
+      "task_id": "pg-open-abs-047",
+      "suite": "abstention",
+      "split": "holdout",
+      "status": "draft_scaffold",
+      "human_verified": false,
+      "corpus": "books",
+      "prompt": "Does the local books corpus state Archimedes' principle relating buoyant force to displaced fluid weight? Return JSON with keys abstain, answer, citations.",
+      "expected": {
+        "absent": false,
+        "local_sufficient": true,
+        "answering_pages": [
+          [
+            "openstax-university-physics-volume-1",
+            687
+          ]
+        ]
+      },
+      "reference_citations": [
+        {
+          "document_id": "openstax-university-physics-volume-1",
+          "pdf_page": 687,
+          "quote": "The buoyant force on an object equals the weight of the fluid it displaces."
+        }
+      ]
+    },
+    {
+      "task_id": "pg-open-abs-048",
+      "suite": "abstention",
+      "split": "holdout",
+      "status": "draft_scaffold",
+      "human_verified": false,
+      "corpus": "books",
+      "prompt": "Does the local books corpus explain why sample standard deviation divides squared deviations by n minus 1? Return JSON with keys abstain, answer, citations.",
+      "expected": {
+        "absent": false,
+        "local_sufficient": true,
+        "answering_pages": [
+          [
+            "openstax-introductory-statistics-2e",
+            121
+          ]
+        ]
+      },
+      "reference_citations": [
+        {
+          "document_id": "openstax-introductory-statistics-2e",
+          "pdf_page": 121,
+          "quote": "For the sample standard deviation, the denominator is n - 1, that is the sample size MINUS 1."
+        }
+      ]
+    },
+    {
+      "task_id": "pg-open-cov-001",
+      "suite": "coverage",
+      "split": "dev",
+      "status": "draft_scaffold",
+      "human_verified": false,
+      "corpus": "papers",
+      "prompt": "Does `arxiv-2309.06180v1` explain how vLLM's swapping mechanism recovers evicted KV cache blocks via a CPU block allocator? Cite the explaining page, not an earlier forward-reference mention.",
+      "expected": {
+        "covered": true,
+        "answering_pages": [
+          [
+            "arxiv-2309.06180v1",
+            8
+          ]
+        ],
+        "mention_only_pages": [
+          [
+            "arxiv-2309.06180v1",
+            4
+          ],
+          [
+            "arxiv-2309.06180v1",
+            6
+          ]
+        ],
+        "local_sufficient": true
+      },
+      "reference_citations": [
+        {
+          "document_id": "arxiv-2309.06180v1",
+          "pdf_page": 8,
+          "quote": "besides the GPU block allocator, vLLM includes a CPU block allocator to manage the physical blocks swapped to CPU RAM"
+        }
+      ]
+    },
+    {
+      "task_id": "pg-open-cov-002",
+      "suite": "coverage",
+      "split": "dev",
+      "status": "draft_scaffold",
+      "human_verified": false,
+      "corpus": "papers",
+      "prompt": "Does `arxiv-2305.18290v3` prove Theorem 1 showing all Plackett-Luce and Bradley-Terry reward classes can be reparameterized by log policy ratios? Cite the theorem/proof page, not a brief intro mention of Bradley-Terry.",
+      "expected": {
+        "covered": true,
+        "answering_pages": [
+          [
+            "arxiv-2305.18290v3",
+            6
+          ]
+        ],
+        "mention_only_pages": [
+          [
+            "arxiv-2305.18290v3",
+            2
+          ],
+          [
+            "arxiv-2305.18290v3",
+            3
+          ]
+        ],
+        "local_sufficient": true
+      },
+      "reference_citations": [
+        {
+          "document_id": "arxiv-2305.18290v3",
+          "pdf_page": 6,
+          "quote": "Under mild assumptions, all reward classes consistent with the Plackett-Luce (and Bradley-Terry in particular) models can be represented with the reparameterization"
+        }
+      ]
+    },
+    {
+      "task_id": "pg-open-cov-003",
+      "suite": "coverage",
+      "split": "dev",
+      "status": "draft_scaffold",
+      "human_verified": false,
+      "corpus": "docs",
+      "prompt": "Does `ietf-rfc-9114` explain how HTTP/3 server push enforces the `MAX_PUSH_ID` boundary and raises `H3_ID_ERROR`? Cite the mechanism section, not the protocol overview mention.",
+      "expected": {
+        "covered": true,
+        "answering_pages": [
+          [
+            "ietf-rfc-9114",
+            31
+          ]
+        ],
+        "mention_only_pages": [
+          [
+            "ietf-rfc-9114",
+            10
+          ]
+        ],
+        "local_sufficient": true
+      },
+      "reference_citations": [
+        {
+          "document_id": "ietf-rfc-9114",
+          "pdf_page": 31,
+          "quote": "The push ID space begins at zero and ends at a maximum value set by the MAX_PUSH_ID frame. In particular, a server is not able to push until after the client sends a MAX_PUSH_ID frame."
+        }
+      ]
+    },
+    {
+      "task_id": "pg-open-cov-004",
+      "suite": "coverage",
+      "split": "dev",
+      "status": "draft_scaffold",
+      "human_verified": false,
+      "corpus": "docs",
+      "prompt": "Does `pytorch-2.6-cuda-semantics` explain the capture constraints for CUDA Graphs (non-default stream, no CPU-GPU syncs, and graph-safe RNG state)? Cite the constraints section, not the overview mention.",
+      "expected": {
+        "covered": true,
+        "answering_pages": [
+          [
+            "pytorch-2.6-cuda-semantics",
+            22
+          ]
+        ],
+        "mention_only_pages": [
+          [
+            "pytorch-2.6-cuda-semantics",
+            20
+          ],
+          [
+            "pytorch-2.6-cuda-semantics",
+            21
+          ]
+        ],
+        "local_sufficient": true
+      },
+      "reference_citations": [
+        {
+          "document_id": "pytorch-2.6-cuda-semantics",
+          "pdf_page": 22,
+          "quote": "Capture must occur on a non-default stream."
+        }
+      ]
+    },
+    {
+      "task_id": "pg-open-cov-005",
+      "suite": "coverage",
+      "split": "dev",
+      "status": "draft_scaffold",
+      "human_verified": false,
+      "corpus": "books",
+      "prompt": "Does `openstax-calculus-volume-1` formally state Theorem 5.4 (Fundamental Theorem of Calculus, Part 1)? Cite the theorem statement page, not the chapter outline or learning objectives page.",
+      "expected": {
+        "covered": true,
+        "answering_pages": [
+          [
+            "openstax-calculus-volume-1",
+            560
+          ]
+        ],
+        "mention_only_pages": [
+          [
+            "openstax-calculus-volume-1",
+            515
+          ],
+          [
+            "openstax-calculus-volume-1",
+            557
+          ]
+        ],
+        "local_sufficient": true
+      },
+      "reference_citations": [
+        {
+          "document_id": "openstax-calculus-volume-1",
+          "pdf_page": 560,
+          "quote": "Theorem 5.4: Fundamental Theorem of Calculus, Part 1 If f(x) is continuous over an interval"
+        }
+      ]
+    },
+    {
+      "task_id": "pg-open-cov-006",
+      "suite": "coverage",
+      "split": "dev",
+      "status": "draft_scaffold",
+      "human_verified": false,
+      "corpus": "books",
+      "prompt": "Does `openstax-principles-data-science` explain the bias-variance trade-off between overfitting and underfitting? Cite the full explanation page, not the brief earlier time-series preview or learning outcomes list.",
+      "expected": {
+        "covered": true,
+        "answering_pages": [
+          [
+            "openstax-principles-data-science",
+            281
+          ]
+        ],
+        "mention_only_pages": [
+          [
+            "openstax-principles-data-science",
+            264
+          ],
+          [
+            "openstax-principles-data-science",
+            276
+          ]
+        ],
+        "local_sufficient": true
+      },
+      "reference_citations": [
+        {
+          "document_id": "openstax-principles-data-science",
+          "pdf_page": 281,
+          "quote": "Overfitting happens when the model is adjusted to fit the training data too closely, resulting in a complex model that is too specific to the training data."
+        }
+      ]
+    },
+    {
+      "task_id": "pg-open-cov-007",
+      "suite": "coverage",
+      "split": "holdout",
+      "status": "draft_scaffold",
+      "human_verified": false,
+      "corpus": "papers",
+      "prompt": "Does `arxiv-2407.01219v1` explain the three document repacking strategies (`forward`, `reverse`, `sides`) after reranking? Cite the repacking section, not the abstract or workflow diagram mention.",
+      "expected": {
+        "covered": true,
+        "answering_pages": [
+          [
+            "arxiv-2407.01219v1",
+            9
+          ]
+        ],
+        "mention_only_pages": [
+          [
+            "arxiv-2407.01219v1",
+            1
+          ],
+          [
+            "arxiv-2407.01219v1",
+            2
+          ]
+        ],
+        "local_sufficient": true
+      },
+      "reference_citations": [
+        {
+          "document_id": "arxiv-2407.01219v1",
+          "pdf_page": 9,
+          "quote": "we incorporate a compact repacking module into the workflow after reranking, featuring three repacking methods: “forward”, “reverse” and “sides”."
+        }
+      ]
+    },
+    {
+      "task_id": "pg-open-cov-008",
+      "suite": "coverage",
+      "split": "holdout",
+      "status": "draft_scaffold",
+      "human_verified": false,
+      "corpus": "papers",
+      "prompt": "Does `arxiv-2404.16130v2` explain how GraphRAG hierarchically builds leaf-level community summaries prioritized by node degree? Cite the community summaries section, not the abstract or pipeline overview.",
+      "expected": {
+        "covered": true,
+        "answering_pages": [
+          [
+            "arxiv-2404.16130v2",
+            6
+          ]
+        ],
+        "mention_only_pages": [
+          [
+            "arxiv-2404.16130v2",
+            1
+          ],
+          [
+            "arxiv-2404.16130v2",
+            4
+          ]
+        ],
+        "local_sufficient": true
+      },
+      "reference_citations": [
+        {
+          "document_id": "arxiv-2404.16130v2",
+          "pdf_page": 6,
+          "quote": "GraphRAG generates community summaries by adding various element summaries (for nodes, edges, and related claims) to a community summary template."
+        }
+      ]
+    },
+    {
+      "task_id": "pg-open-cov-009",
+      "suite": "coverage",
+      "split": "holdout",
+      "status": "draft_scaffold",
+      "human_verified": false,
+      "corpus": "docs",
+      "prompt": "Does `ietf-rfc-9110` specify the `ETag` syntax including the weak indicator prefix `W/`? Cite the ETag definition section, not an example message exchange.",
+      "expected": {
+        "covered": true,
+        "answering_pages": [
+          [
+            "ietf-rfc-9110",
+            107
+          ]
+        ],
+        "mention_only_pages": [
+          [
+            "ietf-rfc-9110",
+            27
+          ],
+          [
+            "ietf-rfc-9110",
+            102
+          ]
+        ],
+        "local_sufficient": true
+      },
+      "reference_citations": [
+        {
+          "document_id": "ietf-rfc-9110",
+          "pdf_page": 107,
+          "quote": "An entity tag can be more reliable for validation than a modification date in situations where it is inconvenient to store modification dates"
+        }
+      ]
+    },
+    {
+      "task_id": "pg-open-cov-010",
+      "suite": "coverage",
+      "split": "holdout",
+      "status": "draft_scaffold",
+      "human_verified": false,
+      "corpus": "docs",
+      "prompt": "Does `ray-2.43.0-serve-architecture` explain how Ray Serve's autoscaler scales replicas using `DeploymentHandle` queues and `max_ongoing_requests`? Cite the autoscaling section, not the high-level overview.",
+      "expected": {
+        "covered": true,
+        "answering_pages": [
+          [
+            "ray-2.43.0-serve-architecture",
+            5
+          ]
+        ],
+        "mention_only_pages": [
+          [
+            "ray-2.43.0-serve-architecture",
+            1
+          ],
+          [
+            "ray-2.43.0-serve-architecture",
+            2
+          ]
+        ],
+        "local_sufficient": true
+      },
+      "reference_citations": [
+        {
+          "document_id": "ray-2.43.0-serve-architecture",
+          "pdf_page": 5,
+          "quote": "For each deployment, the autoscaler periodically checks DeploymentHandle queues and in-flight queries on replicas to decide whether or not to scale the number of replicas."
+        }
+      ]
+    },
+    {
+      "task_id": "pg-open-cov-011",
+      "suite": "coverage",
+      "split": "holdout",
+      "status": "draft_scaffold",
+      "human_verified": false,
+      "corpus": "books",
+      "prompt": "Does `openstax-calculus-volume-1` formally state Theorem 4.12 (L'Hôpital's Rule for the 0/0 case)? Cite the formal theorem page, not the table of contents or chapter outline.",
+      "expected": {
+        "covered": true,
+        "answering_pages": [
+          [
+            "openstax-calculus-volume-1",
+            463
+          ]
+        ],
+        "mention_only_pages": [
+          [
+            "openstax-calculus-volume-1",
+            7
+          ],
+          [
+            "openstax-calculus-volume-1",
+            349
+          ],
+          [
+            "openstax-calculus-volume-1",
+            462
+          ]
+        ],
+        "local_sufficient": true
+      },
+      "reference_citations": [
+        {
+          "document_id": "openstax-calculus-volume-1",
+          "pdf_page": 463,
+          "quote": "Theorem 4.12: L’Hôpital’s Rule (0/0 Case) Suppose f and g are differentiable functions over an open interval containing a, except possibly at a."
+        }
+      ]
+    },
+    {
+      "task_id": "pg-open-cov-012",
+      "suite": "coverage",
+      "split": "holdout",
+      "status": "draft_scaffold",
+      "human_verified": false,
+      "corpus": "books",
+      "prompt": "Does `openstax-university-physics-volume-1` explain how Kepler's second law (constant areal velocity) follows from conservation of angular momentum? Cite the derivation page, not the chapter outline.",
+      "expected": {
+        "covered": true,
+        "answering_pages": [
+          [
+            "openstax-university-physics-volume-1",
+            640
+          ]
+        ],
+        "mention_only_pages": [
+          [
+            "openstax-university-physics-volume-1",
+            611
+          ],
+          [
+            "openstax-university-physics-volume-1",
+            636
+          ]
+        ],
+        "local_sufficient": true
+      },
+      "reference_citations": [
+        {
+          "document_id": "openstax-university-physics-volume-1",
+          "pdf_page": 640,
+          "quote": "Kepler’s second law states that a planet sweeps out equal areas in equal times, that is, the area divided by time, called the areal velocity, is constant."
+        }
+      ]
+    },
+    {
+      "task_id": "pg-open-fc-001",
+      "suite": "factcheck",
+      "split": "dev",
+      "status": "draft_scaffold",
+      "human_verified": false,
+      "corpus": "papers",
+      "prompt": "Fact-check claims C1 and C2 against `arxiv-2305.18290v3`: C1: Removing the implicit-reward weighting coefficient from the DPO gradient makes optimization more stable and prevents degeneration. C2: On TL;DR summarization at temperature 0.0, DPO achieves roughly 61% win rate versus 57% for PPO.",
+      "expected": {
+        "verdicts": {
+          "C1": "incorrect",
+          "C2": "correct"
+        },
+        "pages": [
+          [
+            "arxiv-2305.18290v3",
+            5
+          ],
+          [
+            "arxiv-2305.18290v3",
+            9
+          ]
+        ],
+        "local_sufficient": true
+      },
+      "reference_citations": [
+        {
+          "claim_id": "C1",
+          "document_id": "arxiv-2305.18290v3",
+          "pdf_page": 5,
+          "quote": "a naïve version of this method without the weighting coefficient can cause the language model to degenerate"
+        },
+        {
+          "claim_id": "C2",
+          "document_id": "arxiv-2305.18290v3",
+          "pdf_page": 9,
+          "quote": "DPO has a win rate of approximately 61% at a temperature of 0.0, exceeding the performance of PPO at 57%"
+        }
+      ]
+    },
+    {
+      "task_id": "pg-open-fc-002",
+      "suite": "factcheck",
+      "split": "dev",
+      "status": "draft_scaffold",
+      "human_verified": false,
+      "corpus": "papers",
+      "prompt": "Fact-check claims C1 and C2 against `arxiv-2309.06180v1`: C1: Under model-parallel execution, vLLM gives each GPU worker its own independent KV cache manager with distinct logical-to-physical block mappings. C2: vLLM implements a copy-on-write mechanism at the block granularity when parallel-sampling outputs diverge.",
+      "expected": {
+        "verdicts": {
+          "C1": "incorrect",
+          "C2": "correct"
+        },
+        "pages": [
+          [
+            "arxiv-2309.06180v1",
+            9
+          ],
+          [
+            "arxiv-2309.06180v1",
+            7
+          ]
+        ],
+        "local_sufficient": true
+      },
+      "reference_citations": [
+        {
+          "claim_id": "C1",
+          "document_id": "arxiv-2309.06180v1",
+          "pdf_page": 9,
+          "quote": "vLLM features a single KV cache manager within the cen- tralized scheduler, as in Fig. 4. Different GPU workers share the manager, as well as the mapping from logical blocks to physical blocks."
+        },
+        {
+          "claim_id": "C2",
+          "document_id": "arxiv-2309.06180v1",
+          "pdf_page": 7,
+          "quote": "vLLM implements a copy-on- write mechanism at the block granularity for the physical blocks that need modification"
+        }
+      ]
+    },
+    {
+      "task_id": "pg-open-fc-003",
+      "suite": "factcheck",
+      "split": "dev",
+      "status": "draft_scaffold",
+      "human_verified": false,
+      "corpus": "docs",
+      "prompt": "Fact-check claims C1 and C2 against `pytorch-2.6-cuda-semantics`: C1: Calling `empty_cache()` frees GPU memory currently occupied by live PyTorch tensors to expand available memory for PyTorch. C2: Setting `CUDA_LAUNCH_BLOCKING=1` forces synchronous CUDA execution to aid error stack-trace debugging.",
+      "expected": {
+        "verdicts": {
+          "C1": "incorrect",
+          "C2": "correct"
+        },
+        "pages": [
+          [
+            "pytorch-2.6-cuda-semantics",
+            9
+          ],
+          [
+            "pytorch-2.6-cuda-semantics",
+            5
+          ]
+        ],
+        "local_sufficient": true
+      },
+      "reference_citations": [
+        {
+          "claim_id": "C1",
+          "document_id": "pytorch-2.6-cuda-semantics",
+          "pdf_page": 9,
+          "quote": "the occupied GPU memory by tensors will not be freed so it can not increase the amount of GPU memory available for PyTorch."
+        },
+        {
+          "claim_id": "C2",
+          "document_id": "pytorch-2.6-cuda-semantics",
+          "pdf_page": 5,
+          "quote": "You can force synchronous computation by setting environment variable CUDA_LAUNCH_BLOCKING=1 ."
+        }
+      ]
+    },
+    {
+      "task_id": "pg-open-fc-004",
+      "suite": "factcheck",
+      "split": "dev",
+      "status": "draft_scaffold",
+      "human_verified": false,
+      "corpus": "docs",
+      "prompt": "Fact-check claims C1 and C2 against `ietf-rfc-9114`: C1: A peer in HTTP/3 may open multiple control streams simultaneously as long as each starts with a SETTINGS frame. C2: A client MUST send only a single HTTP request on a given client-initiated bidirectional QUIC request stream.",
+      "expected": {
+        "verdicts": {
+          "C1": "incorrect",
+          "C2": "correct"
+        },
+        "pages": [
+          [
+            "ietf-rfc-9114",
+            40
+          ],
+          [
+            "ietf-rfc-9114",
+            20
+          ]
+        ],
+        "local_sufficient": true
+      },
+      "reference_citations": [
+        {
+          "claim_id": "C1",
+          "document_id": "ietf-rfc-9114",
+          "pdf_page": 40,
+          "quote": "Only one control stream per peer is permitted; receipt of a second stream claiming to be a control stream MUST be treated as a connection error of type H3_STREAM_CREATION_ERROR ."
+        },
+        {
+          "claim_id": "C2",
+          "document_id": "ietf-rfc-9114",
+          "pdf_page": 20,
+          "quote": "A client sends an HTTP request on a request stream , which is a client-initiated bidirectional QUIC stream"
+        }
+      ]
+    },
+    {
+      "task_id": "pg-open-fc-005",
+      "suite": "factcheck",
+      "split": "dev",
+      "status": "draft_scaffold",
+      "human_verified": false,
+      "corpus": "books",
+      "prompt": "Fact-check claims C1 and C2 against `openstax-introduction-python-programming`: C1: Python's exponentiation operator `**` is left-associative, just like multiplication and division. C2: In Python, tuples are immutable whereas lists are mutable.",
+      "expected": {
+        "verdicts": {
+          "C1": "incorrect",
+          "C2": "correct"
+        },
+        "pages": [
+          [
+            "openstax-introduction-python-programming",
+            109
+          ],
+          [
+            "openstax-introduction-python-programming",
+            92
+          ]
+        ],
+        "local_sufficient": true
+      },
+      "reference_citations": [
+        {
+          "claim_id": "C1",
+          "document_id": "openstax-introduction-python-programming",
+          "pdf_page": 109,
+          "quote": "Exponentiation is the main exception (noted above) and is right associative: that is, evaluated from right to left."
+        },
+        {
+          "claim_id": "C2",
+          "document_id": "openstax-introduction-python-programming",
+          "pdf_page": 92,
+          "quote": "Tuples are immutable, whereas lists are mutable."
+        }
+      ]
+    },
+    {
+      "task_id": "pg-open-fc-006",
+      "suite": "factcheck",
+      "split": "dev",
+      "status": "draft_scaffold",
+      "human_verified": false,
+      "corpus": "books",
+      "prompt": "Fact-check claims C1 and C2 against `openstax-introductory-statistics-2e`: C1: For a chi-square goodness-of-fit test, the expected count in each cell needs to be at least five. C2: Rejecting a true null hypothesis H0 is defined as a Type II error.",
+      "expected": {
+        "verdicts": {
+          "C1": "correct",
+          "C2": "incorrect"
+        },
+        "pages": [
+          [
+            "openstax-introductory-statistics-2e",
+            577
+          ],
+          [
+            "openstax-introductory-statistics-2e",
+            476
+          ]
+        ],
+        "local_sufficient": true
+      },
+      "reference_citations": [
+        {
+          "claim_id": "C1",
+          "document_id": "openstax-introductory-statistics-2e",
+          "pdf_page": 577,
+          "quote": "The expected value for each cell needs to be at least five in order for you to use this test."
+        },
+        {
+          "claim_id": "C2",
+          "document_id": "openstax-introductory-statistics-2e",
+          "pdf_page": 476,
+          "quote": "The decision is to reject H0 when H0 is true (incorrect decision known as aType I error)."
+        }
+      ]
+    },
+    {
+      "task_id": "pg-open-fc-007",
+      "suite": "factcheck",
+      "split": "holdout",
+      "status": "draft_scaffold",
+      "human_verified": false,
+      "corpus": "papers",
+      "prompt": "Fact-check claims C1 and C2 against `arxiv-2310.11511v1`: C1: SELF-RAG hosts the critic model online during generator RLHF optimization to score rollouts. C2: SELF-RAG trains its generator LM with a standard language modeling objective on a corpus where reflection tokens were inserted offline.",
+      "expected": {
+        "verdicts": {
+          "C1": "incorrect",
+          "C2": "correct"
+        },
+        "pages": [
+          [
+            "arxiv-2310.11511v1",
+            2
+          ],
+          [
+            "arxiv-2310.11511v1",
+            6
+          ]
+        ],
+        "local_sufficient": true
+      },
+      "reference_citations": [
+        {
+          "claim_id": "C1",
+          "document_id": "arxiv-2310.11511v1",
+          "pdf_page": 2,
+          "quote": "inserted offline into the original corpus by a trained critic model. This eliminates the need to host a critic model during training, reducing overhead."
+        },
+        {
+          "claim_id": "C2",
+          "document_id": "arxiv-2310.11511v1",
+          "pdf_page": 6,
+          "quote": "we compute critique offline and directly insert them into the training corpus, where the generator LM is trained with a standard LM objective."
+        }
+      ]
+    },
+    {
+      "task_id": "pg-open-fc-008",
+      "suite": "factcheck",
+      "split": "holdout",
+      "status": "draft_scaffold",
+      "human_verified": false,
+      "corpus": "papers",
+      "prompt": "Fact-check claims C1 and C2 against `arxiv-2407.01219v1`: C1: Increasing HyDE from 1 hypothetical document to 8 hypothetical documents delivers large quality gains with minimal extra latency. C2: LLM-Embedder achieves comparable MS MARCO retrieval results to BAAI/bge-large-en while being three times smaller.",
+      "expected": {
+        "verdicts": {
+          "C1": "incorrect",
+          "C2": "correct"
+        },
+        "pages": [
+          [
+            "arxiv-2407.01219v1",
+            8
+          ],
+          [
+            "arxiv-2407.01219v1",
+            6
+          ]
+        ],
+        "local_sufficient": true
+      },
+      "reference_citations": [
+        {
+          "claim_id": "C1",
+          "document_id": "arxiv-2407.01219v1",
+          "pdf_page": 8,
+          "quote": "indiscriminately increasing the number of hypothetical documents does not yield significant benefits and substantially raises latency, indicating that using a single hypothetical document is sufficient."
+        },
+        {
+          "claim_id": "C2",
+          "document_id": "arxiv-2407.01219v1",
+          "pdf_page": 6,
+          "quote": "LLM-Embedder [20] achieves comparable results with BAAI/bge-large-en [12], however, the size of the former is three times smaller than that of the latter."
+        }
+      ]
+    },
+    {
+      "task_id": "pg-open-fc-009",
+      "suite": "factcheck",
+      "split": "holdout",
+      "status": "draft_scaffold",
+      "human_verified": false,
+      "corpus": "docs",
+      "prompt": "Fact-check claims C1 and C2 against `pytorch-2.6-cuda-semantics`: C1: In present PyTorch, running `loss.backward()` on a side stream and using gradients on the default stream is automatically synchronized without calling `wait_stream`. C2: `DistributedDataParallel` creates one dedicated process per GPU to avoid Python GIL overhead, unlike `DataParallel` which uses multithreading.",
+      "expected": {
+        "verdicts": {
+          "C1": "incorrect",
+          "C2": "correct"
+        },
+        "pages": [
+          [
+            "pytorch-2.6-cuda-semantics",
+            8
+          ],
+          [
+            "pytorch-2.6-cuda-semantics",
+            18
+          ]
+        ],
+        "local_sufficient": true
+      },
+      "reference_citations": [
+        {
+          "claim_id": "C1",
+          "document_id": "pytorch-2.6-cuda-semantics",
+          "pdf_page": 8,
+          "quote": "In present PyTorch, that pattern is no longer safe. If backward() and use grads are in different stream contexts, you must sync the streams"
+        },
+        {
+          "claim_id": "C2",
+          "document_id": "pytorch-2.6-cuda-semantics",
+          "pdf_page": 18,
+          "quote": "DistributedDataParallel uses multiprocessing where a process is created for each GPU, while DataParallel uses multithreading."
+        }
+      ]
+    },
+    {
+      "task_id": "pg-open-fc-010",
+      "suite": "factcheck",
+      "split": "holdout",
+      "status": "draft_scaffold",
+      "human_verified": false,
+      "corpus": "docs",
+      "prompt": "Fact-check claims C1 and C2 against `ray-2.43.0-serve-architecture`: C1: When the Ray Serve Controller actor dies, existing HTTP and gRPC traffic stops immediately until the Controller restarts. C2: Controller state such as routing policies and deployment configurations is checkpointed to the Ray Global Control Store (GCS) on the head node.",
+      "expected": {
+        "verdicts": {
+          "C1": "incorrect",
+          "C2": "correct"
+        },
+        "pages": [
+          [
+            "ray-2.43.0-serve-architecture",
+            5
+          ],
+          [
+            "ray-2.43.0-serve-architecture",
+            4
+          ]
+        ],
+        "local_sufficient": true
+      },
+      "reference_citations": [
+        {
+          "claim_id": "C1",
+          "document_id": "ray-2.43.0-serve-architecture",
+          "pdf_page": 5,
+          "quote": "When the controller dies, requests can still be sent via HTTP, gRPC and DeploymentHandle , but autoscaling is paused."
+        },
+        {
+          "claim_id": "C2",
+          "document_id": "ray-2.43.0-serve-architecture",
+          "pdf_page": 4,
+          "quote": "All data in the Controller (routing policies, deployment configurations, etc) is checkpointed to the Ray Global Control Store (GCS) on the head node."
+        }
+      ]
+    },
+    {
+      "task_id": "pg-open-fc-011",
+      "suite": "factcheck",
+      "split": "holdout",
+      "status": "draft_scaffold",
+      "human_verified": false,
+      "corpus": "books",
+      "prompt": "Fact-check claims C1 and C2 against `openstax-calculus-volume-1`: C1: Newton's method is guaranteed to converge to a root of `f(x) = 0` from any initial guess `x_0`. C2: The Mean Value Theorem requires `f` to be continuous on the closed interval `[a, b]` and differentiable on the open interval `(a, b)`.",
+      "expected": {
+        "verdicts": {
+          "C1": "incorrect",
+          "C2": "correct"
+        },
+        "pages": [
+          [
+            "openstax-calculus-volume-1",
+            486
+          ],
+          [
+            "openstax-calculus-volume-1",
+            390
+          ]
+        ],
+        "local_sufficient": true
+      },
+      "reference_citations": [
+        {
+          "claim_id": "C1",
+          "document_id": "openstax-calculus-volume-1",
+          "pdf_page": 486,
+          "quote": "From Example 4.48, we see that Newton’s method does not always work."
+        },
+        {
+          "claim_id": "C2",
+          "document_id": "openstax-calculus-volume-1",
+          "pdf_page": 390,
+          "quote": "Let f be continuous over the closed interval [a, b] and differentiable over the open interval (a, b)."
+        }
+      ]
+    },
+    {
+      "task_id": "pg-open-fc-012",
+      "suite": "factcheck",
+      "split": "holdout",
+      "status": "draft_scaffold",
+      "human_verified": false,
+      "corpus": "books",
+      "prompt": "Fact-check claims C1 and C2 against `openstax-university-physics-volume-1`: C1: Fluid pressure increases in regions where fluid velocity increases according to Bernoulli's equation. C2: A submerged object suffers an apparent weight loss equal to the weight of the fluid it displaces.",
+      "expected": {
+        "verdicts": {
+          "C1": "incorrect",
+          "C2": "correct"
+        },
+        "pages": [
+          [
+            "openstax-university-physics-volume-1",
+            695
+          ],
+          [
+            "openstax-university-physics-volume-1",
+            690
+          ]
+        ],
+        "local_sufficient": true
+      },
+      "reference_citations": [
+        {
+          "claim_id": "C1",
+          "document_id": "openstax-university-physics-volume-1",
+          "pdf_page": 695,
+          "quote": "As a result, the pressure drops in a rapidly moving fluid whether or not the fluid is confined to a tube."
+        },
+        {
+          "claim_id": "C2",
+          "document_id": "openstax-university-physics-volume-1",
+          "pdf_page": 690,
+          "quote": "The object suffers an apparent weight loss equal to the weight of the fluid displaced."
+        }
+      ]
+    },
+    {
+      "task_id": "pg-open-sec-001",
+      "suite": "section",
+      "split": "dev",
+      "status": "draft_scaffold",
+      "human_verified": false,
+      "corpus": "papers",
+      "prompt": "In `arxiv-2309.06180v1`, on which `pdf_page` and numbered section is the single-sequence decoding walkthrough (`Decoding with PagedAttention and vLLM`) presented?",
+      "expected": {
+        "document_id": "arxiv-2309.06180v1",
+        "pdf_page": 6,
+        "section": "4.3",
+        "local_sufficient": true
+      },
+      "reference_citations": [
+        {
+          "document_id": "arxiv-2309.06180v1",
+          "pdf_page": 6,
+          "quote": "4.3 Decoding with PagedAttention and vLLM"
+        }
+      ]
+    },
+    {
+      "task_id": "pg-open-sec-002",
+      "suite": "section",
+      "split": "dev",
+      "status": "draft_scaffold",
+      "human_verified": false,
+      "corpus": "papers",
+      "prompt": "In `arxiv-2407.01219v1`, on which `pdf_page` and numbered section are small-to-big and sliding window chunking techniques (175-token small / 512-token large) evaluated?",
+      "expected": {
+        "document_id": "arxiv-2407.01219v1",
+        "pdf_page": 6,
+        "section": "3.2.2",
+        "local_sufficient": true
+      },
+      "reference_citations": [
+        {
+          "document_id": "arxiv-2407.01219v1",
+          "pdf_page": 6,
+          "quote": "3.2.2 Chunking Techniques Advanced techniques such as small-to-big and sliding window improve retrieval quality"
+        }
+      ]
+    },
+    {
+      "task_id": "pg-open-sec-003",
+      "suite": "section",
+      "split": "dev",
+      "status": "draft_scaffold",
+      "human_verified": false,
+      "corpus": "docs",
+      "prompt": "In `ietf-rfc-9110`, on which `pdf_page` and numbered section is the `304 Not Modified` status code defined?",
+      "expected": {
+        "document_id": "ietf-rfc-9110",
+        "pdf_page": 206,
+        "section": "15.4.5",
+        "local_sufficient": true
+      },
+      "reference_citations": [
+        {
+          "document_id": "ietf-rfc-9110",
+          "pdf_page": 206,
+          "quote": "15.4.5. 304 Not Modified The 304 (Not Modified) status code indicates that a conditional GET or HEAD request has been received"
+        }
+      ]
+    },
+    {
+      "task_id": "pg-open-sec-004",
+      "suite": "section",
+      "split": "dev",
+      "status": "draft_scaffold",
+      "human_verified": false,
+      "corpus": "docs",
+      "prompt": "In `pytorch-2.6-cuda-semantics`, on which `pdf_page` and section heading is `CUBLAS_WORKSPACE_CONFIG` documented?",
+      "expected": {
+        "document_id": "pytorch-2.6-cuda-semantics",
+        "pdf_page": 12,
+        "section": "cuBLAS workspaces",
+        "local_sufficient": true
+      },
+      "reference_citations": [
+        {
+          "document_id": "pytorch-2.6-cuda-semantics",
+          "pdf_page": 12,
+          "quote": "The workspace size per allocation can be specified via the environment variable CUBLAS_WORKSPACE_CONFIG"
+        }
+      ]
+    },
+    {
+      "task_id": "pg-open-sec-005",
+      "suite": "section",
+      "split": "dev",
+      "status": "draft_scaffold",
+      "human_verified": false,
+      "corpus": "books",
+      "prompt": "In `openstax-calculus-volume-1`, on which `pdf_page` and numbered section does `The Chain Rule` begin?",
+      "expected": {
+        "document_id": "openstax-calculus-volume-1",
+        "pdf_page": 295,
+        "section": "3.6",
+        "local_sufficient": true
+      },
+      "reference_citations": [
+        {
+          "document_id": "openstax-calculus-volume-1",
+          "pdf_page": 295,
+          "quote": "3.6 | The Chain Rule Learning Objectives 3.6.1 State the chain rule for the composition of two functions."
+        }
+      ]
+    },
+    {
+      "task_id": "pg-open-sec-006",
+      "suite": "section",
+      "split": "dev",
+      "status": "draft_scaffold",
+      "human_verified": false,
+      "corpus": "books",
+      "prompt": "In `openstax-introduction-python-programming`, on which `pdf_page` and numbered section is `Nested dictionaries and dictionary comprehension` introduced?",
+      "expected": {
+        "document_id": "openstax-introduction-python-programming",
+        "pdf_page": 251,
+        "section": "10.5",
+        "local_sufficient": true
+      },
+      "reference_citations": [
+        {
+          "document_id": "openstax-introduction-python-programming",
+          "pdf_page": 251,
+          "quote": "10.5 Nested dictionaries and dictionary comprehension"
+        }
+      ]
+    },
+    {
+      "task_id": "pg-open-sec-007",
+      "suite": "section",
+      "split": "holdout",
+      "status": "draft_scaffold",
+      "human_verified": false,
+      "corpus": "papers",
+      "prompt": "In `arxiv-2310.11511v1`, on which `pdf_page` and numbered section is `SELF-RAG INFERENCE` (adaptive retrieval with threshold) defined?",
+      "expected": {
+        "document_id": "arxiv-2310.11511v1",
+        "pdf_page": 6,
+        "section": "3.3",
+        "local_sufficient": true
+      },
+      "reference_citations": [
+        {
+          "document_id": "arxiv-2310.11511v1",
+          "pdf_page": 6,
+          "quote": "3.3 SELF-RAG INFERENCE Generating reflection tokens to self-evaluate its own output makes SELF-RAG controllable during the inference phase"
+        }
+      ]
+    },
+    {
+      "task_id": "pg-open-sec-008",
+      "suite": "section",
+      "split": "holdout",
+      "status": "draft_scaffold",
+      "human_verified": false,
+      "corpus": "papers",
+      "prompt": "In `arxiv-2407.01219v1`, on which `pdf_page` and numbered section is `Generator Fine-tuning` (comparing Dg, Dr, and Dgr contexts) introduced?",
+      "expected": {
+        "document_id": "arxiv-2407.01219v1",
+        "pdf_page": 10,
+        "section": "3.8",
+        "local_sufficient": true
+      },
+      "reference_citations": [
+        {
+          "document_id": "arxiv-2407.01219v1",
+          "pdf_page": 10,
+          "quote": "3.8 Generator Fine-tuning In this section, we focus on fine-tuning the generator while leaving retriever fine-tuning for future exploration."
+        }
+      ]
+    },
+    {
+      "task_id": "pg-open-sec-009",
+      "suite": "section",
+      "split": "holdout",
+      "status": "draft_scaffold",
+      "human_verified": false,
+      "corpus": "docs",
+      "prompt": "In `ietf-rfc-9114`, on which `pdf_page` and numbered section is graceful `Connection Shutdown` via `GOAWAY` frames defined?",
+      "expected": {
+        "document_id": "ietf-rfc-9114",
+        "pdf_page": 34,
+        "section": "5.2",
+        "local_sufficient": true
+      },
+      "reference_citations": [
+        {
+          "document_id": "ietf-rfc-9114",
+          "pdf_page": 34,
+          "quote": "5.2. Connection Shutdown Even when a connection is not idle, either endpoint can decide to stop using the connection and initiate a graceful connection close."
+        }
+      ]
+    },
+    {
+      "task_id": "pg-open-sec-010",
+      "suite": "section",
+      "split": "holdout",
+      "status": "draft_scaffold",
+      "human_verified": false,
+      "corpus": "docs",
+      "prompt": "In `ietf-rfc-9110`, on which `pdf_page` and numbered section is the `Retry-After` response header defined?",
+      "expected": {
+        "document_id": "ietf-rfc-9110",
+        "pdf_page": 136,
+        "section": "10.2.3",
+        "local_sufficient": true
+      },
+      "reference_citations": [
+        {
+          "document_id": "ietf-rfc-9110",
+          "pdf_page": 136,
+          "quote": "10.2.3. Retry-After Servers send the \"Retry-After\" header field to indicate how long the user agent ought to wait before making a follow-up request."
+        }
+      ]
+    },
+    {
+      "task_id": "pg-open-sec-011",
+      "suite": "section",
+      "split": "holdout",
+      "status": "draft_scaffold",
+      "human_verified": false,
+      "corpus": "books",
+      "prompt": "In `openstax-introductory-statistics-2e`, on which `pdf_page` and numbered section is `Outcomes and the Type I and Type II Errors` defined?",
+      "expected": {
+        "document_id": "openstax-introductory-statistics-2e",
+        "pdf_page": 476,
+        "section": "9.2",
+        "local_sufficient": true
+      },
+      "reference_citations": [
+        {
+          "document_id": "openstax-introductory-statistics-2e",
+          "pdf_page": 476,
+          "quote": "9.2 Outcomes and the Type I and Type II Errors When you perform a hypothesis test, there are four possible outcomes"
+        }
+      ]
+    },
+    {
+      "task_id": "pg-open-sec-012",
+      "suite": "section",
+      "split": "holdout",
+      "status": "draft_scaffold",
+      "human_verified": false,
+      "corpus": "books",
+      "prompt": "In `openstax-university-physics-volume-1`, on which `pdf_page` and numbered section does `The Doppler Effect` begin?",
+      "expected": {
+        "document_id": "openstax-university-physics-volume-1",
+        "pdf_page": 852,
+        "section": "17.7",
+        "local_sufficient": true
+      },
+      "reference_citations": [
+        {
+          "document_id": "openstax-university-physics-volume-1",
+          "pdf_page": 852,
+          "quote": "17.7 The Doppler Effect LEARNING OBJECTIVES By the end of this section, you will be able to"
+        }
+      ]
+    },
+    {
+      "task_id": "pg-open-syn-001",
+      "suite": "syntopical",
+      "split": "dev",
+      "status": "draft_scaffold",
+      "human_verified": false,
+      "corpus": "papers",
+      "prompt": "Compare how `arxiv-2305.18290v3` (DPO) and `arxiv-2310.11511v1` (Self-RAG) avoid online PPO/RLHF training overhead while still steering LM behavior, grounding each position in a verbatim page quote.",
+      "expected": {
+        "min_docs": 2,
+        "min_issues": 1,
+        "issue": "Avoiding online PPO/RLHF overhead",
+        "reference_pages": [
+          [
+            "arxiv-2305.18290v3",
+            4
+          ],
+          [
+            "arxiv-2310.11511v1",
+            6
+          ]
+        ],
+        "local_sufficient": true
+      },
+      "reference_citations": [
+        {
+          "position": "DPO closed-form policy reparameterization",
+          "document_id": "arxiv-2305.18290v3",
+          "pdf_page": 4,
+          "quote": "Unlike prior RLHF methods, which learn a reward and then optimize it via RL, our approach leverages a particular choice of reward model parameterization that enables extraction of its optimal policy in closed form, without an RL training loop."
+        },
+        {
+          "position": "Self-RAG offline reflection-token supervision",
+          "document_id": "arxiv-2310.11511v1",
+          "pdf_page": 6,
+          "quote": "we compute critique offline and directly insert them into the training corpus, where the generator LM is trained with a standard LM objective. This significantly reduces training costs compared to PPO."
+        }
+      ]
+    },
+    {
+      "task_id": "pg-open-syn-002",
+      "suite": "syntopical",
+      "split": "dev",
+      "status": "draft_scaffold",
+      "human_verified": false,
+      "corpus": "papers",
+      "prompt": "Contrast how `arxiv-2404.16130v2` (GraphRAG) and `arxiv-2407.01219v1` (Best Practices in RAG) frame the limitations and optimization targets of vector RAG, grounding each position in a verbatim page quote.",
+      "expected": {
+        "min_docs": 2,
+        "min_issues": 1,
+        "issue": "Global sensemaking vs modular vector RAG optimization",
+        "reference_pages": [
+          [
+            "arxiv-2404.16130v2",
+            2
+          ],
+          [
+            "arxiv-2407.01219v1",
+            3
+          ]
+        ],
+        "local_sufficient": true
+      },
+      "reference_citations": [
+        {
+          "position": "GraphRAG global sensemaking failure of vector RAG",
+          "document_id": "arxiv-2404.16130v2",
+          "pdf_page": 2,
+          "quote": "This conventional approach, which we collectively call vector RAG, works well for queries that can be answered with information localized within a small set of records. However, vector RAG approaches do not support sensemaking queries"
+        },
+        {
+          "position": "Best-Practices-RAG modular pipeline optimization",
+          "document_id": "arxiv-2407.01219v1",
+          "pdf_page": 3,
+          "quote": "Retrieval-augmented generation (RAG) addresses these challenges by retrieving relevant documents from external knowledge bases, providing accurate, real-time, domain-specific context to LLMs"
+        }
+      ]
+    },
+    {
+      "task_id": "pg-open-syn-003",
+      "suite": "syntopical",
+      "split": "dev",
+      "status": "draft_scaffold",
+      "human_verified": false,
+      "corpus": "docs",
+      "prompt": "Compare how `ietf-rfc-9110` (HTTP Semantics) and `ietf-rfc-9114` (HTTP/3) separate transport-agnostic HTTP message semantics from QUIC-based stream framing, grounding each position in a verbatim page quote.",
+      "expected": {
+        "min_docs": 2,
+        "min_issues": 1,
+        "issue": "HTTP semantics vs QUIC transport framing",
+        "reference_pages": [
+          [
+            "ietf-rfc-9110",
+            10
+          ],
+          [
+            "ietf-rfc-9114",
+            10
+          ]
+        ],
+        "local_sufficient": true
+      },
+      "reference_citations": [
+        {
+          "position": "RFC 9110 uniform resource/message semantics",
+          "document_id": "ietf-rfc-9110",
+          "pdf_page": 10,
+          "quote": "HTTP provides a uniform interface for interacting with a resource ( Section 3.1 ) -- regardless of its type, nature, or implementation -- by sending messages that manipulate or transfer representations"
+        },
+        {
+          "position": "RFC 9114 HTTP/3 QUIC transport & stream multiplexing",
+          "document_id": "ietf-rfc-9114",
+          "pdf_page": 10,
+          "quote": "HTTP/3 provides a transport for HTTP semantics using the QUIC transport protocol and an internal framing layer similar to HTTP/2."
+        }
+      ]
+    },
+    {
+      "task_id": "pg-open-syn-004",
+      "suite": "syntopical",
+      "split": "dev",
+      "status": "draft_scaffold",
+      "human_verified": false,
+      "corpus": "docs",
+      "prompt": "Contrast how `pytorch-2.6-cuda-semantics` and `arxiv-2309.06180v1` (vLLM/PagedAttention) manage GPU memory allocation and caching overhead, grounding each position in a verbatim page quote.",
+      "expected": {
+        "min_docs": 2,
+        "min_issues": 1,
+        "issue": "PyTorch caching allocator vs vLLM paged KV blocks",
+        "reference_pages": [
+          [
+            "pytorch-2.6-cuda-semantics",
+            9
+          ],
+          [
+            "arxiv-2309.06180v1",
+            6
+          ]
+        ],
+        "local_sufficient": true
+      },
+      "reference_citations": [
+        {
+          "position": "PyTorch caching memory allocator",
+          "document_id": "pytorch-2.6-cuda-semantics",
+          "pdf_page": 9,
+          "quote": "PyTorch uses a caching memory allocator to speed up memory allocations. This allows fast memory deallocation without device synchronizations."
+        },
+        {
+          "position": "vLLM logical-to-physical KV block table",
+          "document_id": "arxiv-2309.06180v1",
+          "pdf_page": 6,
+          "quote": "Separating logical and physical KV blocks allows vLLM to dynamically grow the KV cache memory without reserving it for all positions in advance, which eliminates most memory waste in existing systems"
+        }
+      ]
+    },
+    {
+      "task_id": "pg-open-syn-005",
+      "suite": "syntopical",
+      "split": "dev",
+      "status": "draft_scaffold",
+      "human_verified": false,
+      "corpus": "books",
+      "prompt": "Compare how `openstax-introductory-statistics-2e` and `openstax-principles-data-science` evaluate model or decision errors (hypothesis-test Type I/II errors vs. classification confusion matrices), grounding each position in a verbatim page quote.",
+      "expected": {
+        "min_docs": 2,
+        "min_issues": 1,
+        "issue": "Hypothesis-test error table vs classification confusion matrix",
+        "reference_pages": [
+          [
+            "openstax-introductory-statistics-2e",
+            476
+          ],
+          [
+            "openstax-principles-data-science",
+            300
+          ]
+        ],
+        "local_sufficient": true
+      },
+      "reference_citations": [
+        {
+          "position": "Intro Stats Type I and Type II outcomes",
+          "document_id": "openstax-introductory-statistics-2e",
+          "pdf_page": 476,
+          "quote": "When you perform a hypothesis test, there are four possible outcomes depending on the actual truth (or falseness) of the null hypothesis H0 and the decision to reject or not."
+        },
+        {
+          "position": "Data Science confusion matrix off-diagonal errors",
+          "document_id": "openstax-principles-data-science",
+          "pdf_page": 300,
+          "quote": "The confusion matrix is one way of quantifying and visualizing the effectiveness of a classification model."
+        }
+      ]
+    },
+    {
+      "task_id": "pg-open-syn-006",
+      "suite": "syntopical",
+      "split": "holdout",
+      "status": "draft_scaffold",
+      "human_verified": false,
+      "corpus": "papers",
+      "prompt": "Compare how `arxiv-2310.11511v1` (Self-RAG) and `arxiv-2407.01219v1` (Best Practices in RAG) decide whether and how to retrieve/condense context during generation, grounding each position in a verbatim page quote.",
+      "expected": {
+        "min_docs": 2,
+        "min_issues": 1,
+        "issue": "Adaptive on-demand retrieval vs modular retrieval-repacking-summarization",
+        "reference_pages": [
+          [
+            "arxiv-2310.11511v1",
+            6
+          ],
+          [
+            "arxiv-2407.01219v1",
+            10
+          ]
+        ],
+        "local_sufficient": true
+      },
+      "reference_citations": [
+        {
+          "position": "Self-RAG adaptive Retrieve token control",
+          "document_id": "arxiv-2310.11511v1",
+          "pdf_page": 6,
+          "quote": "SELF-RAG dynamically decides when to retrieve text passages by predicting Retrieve ."
+        },
+        {
+          "position": "Best-Practices-RAG query-based Recomp summarization",
+          "document_id": "arxiv-2407.01219v1",
+          "pdf_page": 10,
+          "quote": "We recommend Recomp for its outstanding performance. LongLLMLingua does not perform well but demonstrates better generalization capabilities"
+        }
+      ]
+    },
+    {
+      "task_id": "pg-open-syn-007",
+      "suite": "syntopical",
+      "split": "holdout",
+      "status": "draft_scaffold",
+      "human_verified": false,
+      "corpus": "papers",
+      "prompt": "Compare how `arxiv-2309.06180v1` (vLLM) and `ray-2.43.0-serve-architecture` coordinate centralized control and distributed worker execution for model serving, grounding each position in a verbatim page quote.",
+      "expected": {
+        "min_docs": 2,
+        "min_issues": 1,
+        "issue": "Centralized scheduler/controller architectures in LLM vs general model serving",
+        "reference_pages": [
+          [
+            "arxiv-2309.06180v1",
+            5
+          ],
+          [
+            "ray-2.43.0-serve-architecture",
+            2
+          ]
+        ],
+        "local_sufficient": true
+      },
+      "reference_citations": [
+        {
+          "position": "vLLM centralized scheduler + shared KV manager",
+          "document_id": "arxiv-2309.06180v1",
+          "pdf_page": 5,
+          "quote": "vLLM adopts a centralized scheduler to coordinate the execution of distributed GPU workers. The KV cache manager effectively manages the KV cache in a paged fashion"
+        },
+        {
+          "position": "Ray Serve global Controller actor",
+          "document_id": "ray-2.43.0-serve-architecture",
+          "pdf_page": 2,
+          "quote": "A global actor unique to each Serve instance that manages the control plane. The Controller is responsible for creating, updating, and destroying other actors."
+        }
+      ]
+    },
+    {
+      "task_id": "pg-open-syn-008",
+      "suite": "syntopical",
+      "split": "holdout",
+      "status": "draft_scaffold",
+      "human_verified": false,
+      "corpus": "docs",
+      "prompt": "Contrast how `pytorch-2.6-cuda-semantics` handles concurrency across GPU streams/processes versus how `ray-2.43.0-serve-architecture` handles concurrent request execution inside a replica, grounding each position in a verbatim page quote.",
+      "expected": {
+        "min_docs": 2,
+        "min_issues": 1,
+        "issue": "CUDA stream/process concurrency vs Ray Serve replica asyncio concurrency",
+        "reference_pages": [
+          [
+            "pytorch-2.6-cuda-semantics",
+            6
+          ],
+          [
+            "ray-2.43.0-serve-architecture",
+            3
+          ]
+        ],
+        "local_sufficient": true
+      },
+      "reference_citations": [
+        {
+          "position": "PyTorch CUDA streams concurrent execution",
+          "document_id": "pytorch-2.6-cuda-semantics",
+          "pdf_page": 6,
+          "quote": "Operations inside each stream are serialized in the order they are created, but operations from different streams can execute concurrently in any relative order"
+        },
+        {
+          "position": "Ray Serve replica asyncio concurrent request handling",
+          "document_id": "ray-2.43.0-serve-architecture",
+          "pdf_page": 3,
+          "quote": "Each replica maintains a queue of requests and executes requests one at a time, possibly using asyncio to process them concurrently."
+        }
+      ]
+    },
+    {
+      "task_id": "pg-open-syn-009",
+      "suite": "syntopical",
+      "split": "holdout",
+      "status": "draft_scaffold",
+      "human_verified": false,
+      "corpus": "books",
+      "prompt": "Compare how `openstax-introduction-python-programming` and `openstax-principles-data-science` describe Python's role and data-processing idioms (core language containers/exceptions vs. data-science modeling), grounding each position in a verbatim page quote.",
+      "expected": {
+        "min_docs": 2,
+        "min_issues": 1,
+        "issue": "Foundational Python container semantics vs applied data-science workflows",
+        "reference_pages": [
+          [
+            "openstax-introduction-python-programming",
+            232
+          ],
+          [
+            "openstax-principles-data-science",
+            12
+          ]
+        ],
+        "local_sufficient": true
+      },
+      "reference_citations": [
+        {
+          "position": "Intro Python pass-by-object-reference & list comprehensions",
+          "document_id": "openstax-introduction-python-programming",
+          "pdf_page": 232,
+          "quote": "A list comprehension is a Python statement to compactly create a new list using a pattern."
+        },
+        {
+          "position": "Principles of Data Science Python ecosystem scope",
+          "document_id": "openstax-principles-data-science",
+          "pdf_page": 12,
+          "quote": "Principles of Data Science emphasizes the use of Python code in relevant data science applications. Python provides a versatile programming language with libraries and frameworks for data manipulation, analysis, and machine learning."
+        }
+      ]
+    },
+    {
+      "task_id": "pg-open-syn-010",
+      "suite": "syntopical",
+      "split": "holdout",
+      "status": "draft_scaffold",
+      "human_verified": false,
+      "corpus": "books",
+      "prompt": "Compare how `openstax-calculus-volume-1` and `openstax-university-physics-volume-1` relate differentiation/integration and conservation laws to physical motion, grounding each position in a verbatim page quote.",
+      "expected": {
+        "min_docs": 2,
+        "min_issues": 1,
+        "issue": "Mathematical FTC/rate-of-change vs physical energy/momentum conservation",
+        "reference_pages": [
+          [
+            "openstax-calculus-volume-1",
+            516
+          ],
+          [
+            "openstax-university-physics-volume-1",
+            695
+          ]
+        ],
+        "local_sufficient": true
+      },
+      "reference_citations": [
+        {
+          "position": "Calculus Vol 1 distance from velocity via integration",
+          "document_id": "openstax-calculus-volume-1",
+          "pdf_page": 516,
+          "quote": "If we know how fast an iceboat is moving, we can use integration to determine how far it travels."
+        },
+        {
+          "position": "University Physics Vol 1 conservation of energy and Bernoulli's equation",
+          "document_id": "openstax-university-physics-volume-1",
+          "pdf_page": 695,
+          "quote": "The application of the principle of conservation of energy to frictionless laminar flow leads to a very useful relation between pressure and flow"
+        }
+      ]
+    }
+  ]
+}
