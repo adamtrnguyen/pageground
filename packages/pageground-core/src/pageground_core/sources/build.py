@@ -88,6 +88,42 @@ def _hash_exported_files(out_dir: Path, output_format: OutputFormat) -> dict[str
     return digests
 
 
+def _collect_source_receipts(
+    corpus_sources: list[ManifestCorpusSource],
+) -> tuple[list[dict[str, object]], dict[str, int], dict[str, str], int, int]:
+    all_receipts: list[dict[str, object]] = []
+    cache_hits = 0
+    cache_misses = 0
+    license_counts: Counter[str] = Counter()
+    checksums_by_id: dict[str, str] = {}
+    for src in corpus_sources:
+        cache_hits += src.cache_hits
+        cache_misses += src.cache_misses
+        for item in src.fetch_receipts:
+            all_receipts.append(item)
+            license_counts[str(item["spdx_license"])] += 1
+            checksums_by_id[str(item["target_id"])] = str(item["sha256"])
+    all_receipts.sort(key=lambda r: str(r["target_id"]))
+    return all_receipts, dict(sorted(license_counts.items())), checksums_by_id, cache_hits, cache_misses
+
+
+def _resolve_lancedb_status(
+    *,
+    build_index: bool,
+    output_format: OutputFormat,
+    out_dir: Path,
+    lancedb_module: Any | None,
+) -> dict[str, object]:
+    if not build_index:
+        return {
+            "built": False,
+            "reason": "omitted (pass --build-index with optional lancedb extra)",
+        }
+    if output_format != "parquet":
+        raise ValueError("--build-index requires --format parquet")
+    return build_lancedb_index(out_dir, out_dir / "index.lance", lancedb_module=lancedb_module)
+
+
 def build_corpus_from_manifest(
     *,
     manifest: CorpusManifest | None = None,
@@ -121,46 +157,22 @@ def build_corpus_from_manifest(
         ManifestCorpusSource(kind, grouped[kind], cache) for kind in _SOURCE_ORDER if kind in grouped
     ]
 
-    if output_format == "parquet":
-        counts = export_corpus_parquet(corpus_sources, out_dir, chunk_chars=chunk_chars, overlap_chars=overlap_chars)
-    else:
-        counts = export_corpus_bundle(corpus_sources, out_dir, chunk_chars=chunk_chars, overlap_chars=overlap_chars)
+    exporter = export_corpus_parquet if output_format == "parquet" else export_corpus_bundle
+    counts = exporter(corpus_sources, out_dir, chunk_chars=chunk_chars, overlap_chars=overlap_chars)
 
-    all_receipts: list[dict[str, object]] = []
-    cache_hits = 0
-    cache_misses = 0
-    license_counts: Counter[str] = Counter()
-    checksums_by_id: dict[str, str] = {}
-    for src in corpus_sources:
-        cache_hits += src.cache_hits
-        cache_misses += src.cache_misses
-        for item in src.fetch_receipts:
-            all_receipts.append(item)
-            license_counts[str(item["spdx_license"])] += 1
-            checksums_by_id[str(item["target_id"])] = str(item["sha256"])
-
-    all_receipts.sort(key=lambda r: str(r["target_id"]))
-    ordered_licenses = dict(sorted(license_counts.items()))
+    all_receipts, ordered_licenses, checksums_by_id, cache_hits, cache_misses = _collect_source_receipts(corpus_sources)
     file_digests = _hash_exported_files(out_dir, output_format)
-
-    lancedb_status: dict[str, object]
-    if build_index:
-        if output_format != "parquet":
-            raise ValueError("--build-index requires --format parquet")
-        lancedb_status = build_lancedb_index(out_dir, out_dir / "index.lance", lancedb_module=lancedb_module)
-    else:
-        lancedb_status = {
-            "built": False,
-            "reason": "omitted (pass --build-index with optional lancedb extra)",
-        }
+    lancedb_status = _resolve_lancedb_status(
+        build_index=build_index,
+        output_format=output_format,
+        out_dir=out_dir,
+        lancedb_module=lancedb_module,
+    )
 
     locked_path: Path | None = None
     if lock_checksums:
         locked_path = out_dir / "corpus_manifest.lock.toml"
-        locked_path.write_text(
-            render_locked_manifest_toml(loaded, checksums_by_id),
-            encoding="utf-8",
-        )
+        locked_path.write_text(render_locked_manifest_toml(loaded, checksums_by_id), encoding="utf-8")
 
     manifest_body: dict[str, object] = {
         "schema_version": loaded.schema_version,

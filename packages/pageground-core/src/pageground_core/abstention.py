@@ -229,6 +229,37 @@ def _safe_sorted_desc(vals: Sequence[float]) -> list[float]:
     return sorted((float(v) for v in vals if math.isfinite(float(v))), reverse=True)
 
 
+def _top_pair(desc: Sequence[float]) -> tuple[float, float]:
+    top1 = desc[0] if desc else 0.0
+    top2 = desc[1] if len(desc) > 1 else 0.0
+    return top1, top2
+
+
+def _rerank_shape_features(r_desc: Sequence[float]) -> tuple[float, float, float, float, float, float, float, float]:
+    r_top1, r_top2 = _top_pair(r_desc)
+    r_fifth = r_desc[min(4, len(r_desc) - 1)] if r_desc else 0.0
+    r_top5 = r_desc[:5]
+    r_mean5, r_std5 = _mean_std(r_top5)
+    r_ent5 = _normalized_entropy(r_top5)
+    r_above_half = (sum(1 for s in r_desc if s >= 0.5) / len(r_desc)) if r_desc else 0.0
+    return (r_top1, r_top2, r_top1 - r_top2, r_top1 - r_fifth, r_mean5, r_std5, r_ent5, r_above_half)
+
+
+def _channel_agreement(
+    dense_ids: Sequence[str],
+    lexical_ids: Sequence[str],
+    top1_id: str | None,
+) -> tuple[float, float, float]:
+    l_ratio = min(1.0, len(lexical_ids) / max(1, len(dense_ids))) if lexical_ids else 0.0
+    d_set = set(dense_ids[:10])
+    l_set = set(lexical_ids[:10])
+    union = d_set | l_set
+    jaccard = (len(d_set & l_set) / len(union)) if union else 0.0
+    lead_id = top1_id if top1_id is not None else (dense_ids[0] if dense_ids else None)
+    both_channels = 1.0 if (lead_id is not None and lead_id in d_set and lead_id in l_set) else 0.0
+    return l_ratio, jaccard, both_channels
+
+
 def extract_qpp_features(
     query: str,
     *,
@@ -248,48 +279,19 @@ def extract_qpp_features(
     l_desc = _safe_sorted_desc(lexical_scores)
     f_desc = _safe_sorted_desc(fused_scores)
 
-    r_top5 = r_desc[:5]
-    d_top5 = d_desc[:5]
-
-    r_top1 = r_desc[0] if r_desc else 0.0
-    r_top2 = r_desc[1] if len(r_desc) > 1 else 0.0
-    r_fifth = r_desc[min(4, len(r_desc) - 1)] if r_desc else 0.0
-    r_mean5, r_std5 = _mean_std(r_top5)
-    r_ent5 = _normalized_entropy(r_top5)
-    r_above_half = (sum(1 for s in r_desc if s >= 0.5) / len(r_desc)) if r_desc else 0.0
-
-    d_top1 = d_desc[0] if d_desc else 0.0
-    d_top2 = d_desc[1] if len(d_desc) > 1 else 0.0
-    d_mean5, d_std5 = _mean_std(d_top5)
-
-    l_top1 = l_desc[0] if l_desc else 0.0
-    l_top2 = l_desc[1] if len(l_desc) > 1 else 0.0
-    l_ratio = min(1.0, len(lexical_ids) / max(1, len(dense_ids))) if lexical_ids else 0.0
-
-    d_set = set(dense_ids[:10])
-    l_set = set(lexical_ids[:10])
-    union = d_set | l_set
-    jaccard = (len(d_set & l_set) / len(union)) if union else 0.0
-
-    lead_id = top1_id if top1_id is not None else (dense_ids[0] if dense_ids else None)
-    both_channels = 1.0 if (lead_id is not None and lead_id in d_set and lead_id in l_set) else 0.0
-
-    f_top1 = f_desc[0] if f_desc else 0.0
-    f_top2 = f_desc[1] if len(f_desc) > 1 else 0.0
+    rerank_feats = _rerank_shape_features(r_desc)
+    d_top1, d_top2 = _top_pair(d_desc)
+    d_mean5, d_std5 = _mean_std(d_desc[:5])
+    l_top1, l_top2 = _top_pair(l_desc)
+    f_top1, f_top2 = _top_pair(f_desc)
+    l_ratio, jaccard, both_channels = _channel_agreement(dense_ids, lexical_ids, top1_id)
 
     q_tokens = content_tokens(f"{query} {terms}")
     p_tokens = content_tokens(top1_text) if top1_text else set()
     coverage = (len(q_tokens & p_tokens) / len(q_tokens)) if q_tokens and p_tokens else 0.0
 
     raw = (
-        r_top1,
-        r_top2,
-        r_top1 - r_top2,
-        r_top1 - r_fifth,
-        r_mean5,
-        r_std5,
-        r_ent5,
-        r_above_half,
+        *rerank_feats,
         d_top1,
         d_top1 - d_top2,
         d_mean5,
@@ -321,6 +323,48 @@ def default_qpp_sufficiency_score(features: QppFeatureVector) -> float:
     return round(max(0.0, min(1.0, score)), 6)
 
 
+def _bound_at_threshold(
+    rows: Sequence[CalibrationObservation],
+    threshold: float,
+    *,
+    confidence: float,
+) -> MondrianSliceBound:
+    slices = [r.corpus for r in rows]
+    accepted = [r.score >= threshold for r in rows]
+    errors = [not r.sufficient for r in rows]
+    return mondrian_sgr_bounds(slices, accepted, errors, confidence=confidence)[0]
+
+
+def _find_sgr_accept_threshold(
+    rows: Sequence[CalibrationObservation],
+    *,
+    target_risk: float,
+    confidence: float,
+    fallback_accept: float,
+) -> tuple[float, MondrianSliceBound]:
+    candidates = sorted({round(r.score, 6) for r in rows})
+    for thr in candidates:
+        bound = _bound_at_threshold(rows, thr, confidence=confidence)
+        if bound.risk_upper_bound is not None and bound.risk_upper_bound <= target_risk:
+            return thr, bound
+    # Fail-closed when no threshold achieves the target SGR bound on finite calibration data.
+    fallback_bound = _bound_at_threshold(rows, fallback_accept, confidence=confidence)
+    chosen = max(fallback_accept, max(candidates) + 1e-6) if candidates else fallback_accept
+    return min(1.0, chosen), fallback_bound
+
+
+def _compute_reject_threshold(
+    rows: Sequence[CalibrationObservation],
+    chosen_threshold: float,
+    fallback_reject: float,
+) -> float:
+    neg_scores = sorted(r.score for r in rows if not r.sufficient)
+    if not neg_scores:
+        return max(0.0, min(fallback_reject, chosen_threshold - 1e-3))
+    median_neg = neg_scores[len(neg_scores) // 2]
+    return max(0.0, min(chosen_threshold - 1e-3, median_neg))
+
+
 def calibrate_mondrian_gate(
     observations: Sequence[CalibrationObservation],
     *,
@@ -341,38 +385,17 @@ def calibrate_mondrian_gate(
 
     thresholds: dict[str, MondrianCorpusThreshold] = {}
     for corpus, rows in sorted(by_corpus_obs.items()):
-        candidates = sorted({round(r.score, 6) for r in rows})
-        chosen_threshold = 1.0
-        chosen_bound: MondrianSliceBound | None = None
-        for thr in candidates:
-            slices = [r.corpus for r in rows]
-            accepted = [r.score >= thr for r in rows]
-            errors = [not r.sufficient for r in rows]
-            bound = mondrian_sgr_bounds(slices, accepted, errors, confidence=confidence)[0]
-            if bound.risk_upper_bound is not None and bound.risk_upper_bound <= target_risk:
-                chosen_threshold = thr
-                chosen_bound = bound
-                break
-
-        if chosen_bound is None:
-            # Fail-closed when no threshold achieves the target SGR bound on finite calibration data.
-            slices = [r.corpus for r in rows]
-            accepted = [r.score >= fallback_accept for r in rows]
-            errors = [not r.sufficient for r in rows]
-            chosen_bound = mondrian_sgr_bounds(slices, accepted, errors, confidence=confidence)[0]
-            chosen_threshold = max(fallback_accept, max(candidates) + 1e-6) if candidates else fallback_accept
-            chosen_threshold = min(1.0, chosen_threshold)
-
-        neg_scores = sorted(r.score for r in rows if not r.sufficient)
-        reject_thr = min(fallback_reject, chosen_threshold - 1e-3)
-        if neg_scores:
-            median_neg = neg_scores[len(neg_scores) // 2]
-            reject_thr = max(0.0, min(chosen_threshold - 1e-3, median_neg))
-
+        chosen_threshold, chosen_bound = _find_sgr_accept_threshold(
+            rows,
+            target_risk=target_risk,
+            confidence=confidence,
+            fallback_accept=fallback_accept,
+        )
+        reject_thr = _compute_reject_threshold(rows, chosen_threshold, fallback_reject)
         thresholds[corpus] = MondrianCorpusThreshold(
             corpus=corpus,
             accept_threshold=round(chosen_threshold, 6),
-            reject_threshold=round(max(0.0, reject_thr), 6),
+            reject_threshold=round(reject_thr, 6),
             bound=chosen_bound,
         )
 

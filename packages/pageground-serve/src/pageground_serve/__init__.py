@@ -1,6 +1,6 @@
 """Generic hybrid retrieval, Mondrian calibrated abstention, and read-only serving API for PageGround."""
 
-from pageground_serve.abstention import (
+from pageground_core.abstention import (
     N_DIRECTIVE_AMBIGUOUS,
     N_DIRECTIVE_REJECT,
     QPP_FEATURE_NAMES,
@@ -17,18 +17,18 @@ from pageground_serve.abstention import (
     default_qpp_sufficiency_score,
     extract_qpp_features,
 )
+from pageground_core.retrieval import (
+    RRF_K,
+    FusedCandidate,
+    convex_rank_score_fusion,
+    reciprocal_rank_fusion,
+)
 from pageground_serve.config import (
     AbstentionConfig,
     CorpusRegistry,
     CorpusSpec,
     FusionParams,
     ServeSettings,
-)
-from pageground_serve.fusion import (
-    RRF_K,
-    FusedCandidate,
-    convex_rank_score_fusion,
-    reciprocal_rank_fusion,
 )
 from pageground_serve.highlighter import (
     best_sentence,

@@ -7,7 +7,7 @@ import json
 import math
 import time
 from collections import defaultdict
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Final
@@ -18,7 +18,9 @@ from pageground_core.abstention import (
     AbstentionDecision,
     CalibrationObservation,
     MondrianAbstentionGate,
+    MondrianCalibrationProfile,
     QppFeatureVector,
+    QppScorerFn,
     Stage2VerifierFn,
     calibrate_mondrian_gate,
     content_tokens,
@@ -463,30 +465,53 @@ def _summarize_arm(
     )
 
 
-def _evaluate_split_pair(
-    train_items: Sequence[_ExtractedItem],
-    eval_items: Sequence[_ExtractedItem],
-    *,
-    target_risk: float = 0.20,
-    confidence: float = 0.95,
-) -> tuple[
-    list[float],
-    list[float],
-    list[float],
-    list[float],
-    list[AbstentionDecision],
-    list[AbstentionDecision],
-    list[AbstentionDecision],
-    list[bool],
-    list[str | None],
-]:
-    """Fit Platt, Stage-1 20-feature QPP, Stage-2 combiner, and Mondrian SGR strictly on `train_items`."""
-    tr_raw = [it.raw_score for it in train_items]
-    tr_y = [it.present for it in train_items]
-    platt_a, platt_b = _fit_platt_1d(tr_raw, tr_y)
+@dataclass(frozen=True)
+class _SplitModels:
+    platt_a: float
+    platt_b: float
+    qpp_scorer: QppScorerFn
+    combine_s1_s2: Callable[[float, float], float]
+    cfg: AbstentionConfig
+    profile: MondrianCalibrationProfile
+    profile_s2: MondrianCalibrationProfile
+    stage1_gate: MondrianAbstentionGate
 
-    tr_qpp_x = [it.qpp.values for it in train_items]
-    means, stds, weights, bias = _fit_logistic_nd(tr_qpp_x, tr_y)
+
+@dataclass(frozen=True)
+class _SplitPredictions:
+    platt_probs: tuple[float, ...]
+    stage1_probs: tuple[float, ...]
+    cascade_probs: tuple[float, ...]
+    full_s2_probs: tuple[float, ...]
+    stage1_decisions: tuple[AbstentionDecision, ...]
+    cascade_decisions: tuple[AbstentionDecision, ...]
+    full_s2_decisions: tuple[AbstentionDecision, ...]
+    s2_invoked: tuple[bool, ...]
+    n_directives: tuple[str | None, ...]
+
+    def select(self, indices: Sequence[int]) -> _SplitPredictions:
+        return _SplitPredictions(
+            platt_probs=tuple(self.platt_probs[i] for i in indices),
+            stage1_probs=tuple(self.stage1_probs[i] for i in indices),
+            cascade_probs=tuple(self.cascade_probs[i] for i in indices),
+            full_s2_probs=tuple(self.full_s2_probs[i] for i in indices),
+            stage1_decisions=tuple(self.stage1_decisions[i] for i in indices),
+            cascade_decisions=tuple(self.cascade_decisions[i] for i in indices),
+            full_s2_decisions=tuple(self.full_s2_decisions[i] for i in indices),
+            s2_invoked=tuple(self.s2_invoked[i] for i in indices),
+            n_directives=tuple(self.n_directives[i] for i in indices),
+        )
+
+
+def _fit_split_models(
+    train_items: Sequence[_ExtractedItem],
+    *,
+    target_risk: float,
+    confidence: float,
+) -> _SplitModels:
+    tr_y = [it.present for it in train_items]
+    platt_a, platt_b = _fit_platt_1d([it.raw_score for it in train_items], tr_y)
+    means, stds, weights, bias = _fit_logistic_nd([it.qpp.values for it in train_items], tr_y)
 
     def _qpp_scorer(vec: QppFeatureVector) -> float:
         return _predict_logistic_nd(vec.values, means, stds, weights, bias)
@@ -498,23 +523,23 @@ def _evaluate_split_pair(
     def _combine_s1_s2(s1_val: float, s2_val: float) -> float:
         return _predict_logistic_nd([s1_val, s2_val], c_means, c_stds, c_weights, c_bias)
 
-    tr_cal_obs = [
-        CalibrationObservation(corpus=it.corpus, score=s1_val, sufficient=it.present)
-        for it, s1_val in zip(train_items, tr_s1, strict=True)
-    ]
     profile = calibrate_mondrian_gate(
-        tr_cal_obs,
+        [
+            CalibrationObservation(corpus=it.corpus, score=s1_val, sufficient=it.present)
+            for it, s1_val in zip(train_items, tr_s1, strict=True)
+        ],
         target_risk=target_risk,
         confidence=confidence,
         fallback_accept=0.72,
         fallback_reject=0.25,
     )
-    tr_s2_obs = [
-        CalibrationObservation(corpus=it.corpus, score=_combine_s1_s2(s1_val, it.stage2_score), sufficient=it.present)
-        for it, s1_val in zip(train_items, tr_s1, strict=True)
-    ]
     profile_s2 = calibrate_mondrian_gate(
-        tr_s2_obs,
+        [
+            CalibrationObservation(
+                corpus=it.corpus, score=_combine_s1_s2(s1_val, it.stage2_score), sufficient=it.present
+            )
+            for it, s1_val in zip(train_items, tr_s1, strict=True)
+        ],
         target_risk=target_risk,
         confidence=confidence,
         fallback_accept=0.72,
@@ -522,7 +547,35 @@ def _evaluate_split_pair(
     )
     cfg = AbstentionConfig(accept_threshold=0.72, reject_threshold=0.25, target_risk=target_risk, confidence=confidence)
     stage1_gate = MondrianAbstentionGate(cfg, calibration=profile, scorer=_qpp_scorer)
+    return _SplitModels(
+        platt_a=platt_a,
+        platt_b=platt_b,
+        qpp_scorer=_qpp_scorer,
+        combine_s1_s2=_combine_s1_s2,
+        cfg=cfg,
+        profile=profile,
+        profile_s2=profile_s2,
+        stage1_gate=stage1_gate,
+    )
 
+
+def _threshold_decision(score: float, *, has_hits: bool, accept: float, reject: float) -> AbstentionDecision:
+    if not has_hits or score <= reject:
+        return AbstentionDecision.REJECT_ESCALATE
+    if score >= accept:
+        return AbstentionDecision.ACCEPT_LOCAL
+    return AbstentionDecision.AMBIGUOUS_VERIFY
+
+
+def _evaluate_split_pair(
+    train_items: Sequence[_ExtractedItem],
+    eval_items: Sequence[_ExtractedItem],
+    *,
+    target_risk: float = 0.20,
+    confidence: float = 0.95,
+) -> _SplitPredictions:
+    """Fit Platt, Stage-1 20-feature QPP, Stage-2 combiner, and Mondrian SGR strictly on `train_items`."""
+    models = _fit_split_models(train_items, target_risk=target_risk, confidence=confidence)
     platt_probs: list[float] = []
     stage1_probs: list[float] = []
     cascade_probs: list[float] = []
@@ -534,29 +587,26 @@ def _evaluate_split_pair(
     n_directives: list[str | None] = []
 
     for it in eval_items:
-        platt_probs.append(round(_sigmoid(platt_a * it.raw_score + platt_b), 6))
-        s1_prob = _qpp_scorer(it.qpp)
+        platt_probs.append(round(_sigmoid(models.platt_a * it.raw_score + models.platt_b), 6))
+        s1_prob = models.qpp_scorer(it.qpp)
         stage1_probs.append(s1_prob)
-        combined_prob = _combine_s1_s2(s1_prob, it.stage2_score)
+        combined_prob = models.combine_s1_s2(s1_prob, it.stage2_score)
         full_s2_probs.append(combined_prob)
         has_hits = bool(it.retrieval.ranked_hits)
-        env1 = stage1_gate.evaluate(it.corpus, it.qpp, query=it.task.prompt, has_hits=has_hits)
+        env1 = models.stage1_gate.evaluate(it.corpus, it.qpp, query=it.task.prompt, has_hits=has_hits)
         stage1_decisions.append(env1.decision)
 
-        s2_accept, s2_reject, _ = profile_s2.threshold_for(it.corpus, cfg)
-        if not has_hits or combined_prob <= s2_reject:
-            full_s2_decisions.append(AbstentionDecision.REJECT_ESCALATE)
-        elif combined_prob >= s2_accept:
-            full_s2_decisions.append(AbstentionDecision.ACCEPT_LOCAL)
-        else:
-            full_s2_decisions.append(AbstentionDecision.AMBIGUOUS_VERIFY)
+        s2_accept, s2_reject, _ = models.profile_s2.threshold_for(it.corpus, models.cfg)
+        full_s2_decisions.append(
+            _threshold_decision(combined_prob, has_hits=has_hits, accept=s2_accept, reject=s2_reject)
+        )
 
         if has_hits and env1.decision is AbstentionDecision.AMBIGUOUS_VERIFY:
             s2_invoked.append(True)
             gate2 = MondrianAbstentionGate(
-                cfg,
-                calibration=profile,
-                scorer=_qpp_scorer,
+                models.cfg,
+                calibration=models.profile,
+                scorer=models.qpp_scorer,
                 stage2_verifier=lambda _q, _txts, val=combined_prob: val,
             )
             env2 = gate2.evaluate(
@@ -575,29 +625,22 @@ def _evaluate_split_pair(
             cascade_decisions.append(env1.decision)
             n_directives.append(env1.n_directive)
 
-    return (
-        platt_probs,
-        stage1_probs,
-        cascade_probs,
-        full_s2_probs,
-        stage1_decisions,
-        cascade_decisions,
-        full_s2_decisions,
-        s2_invoked,
-        n_directives,
+    return _SplitPredictions(
+        platt_probs=tuple(platt_probs),
+        stage1_probs=tuple(stage1_probs),
+        cascade_probs=tuple(cascade_probs),
+        full_s2_probs=tuple(full_s2_probs),
+        stage1_decisions=tuple(stage1_decisions),
+        cascade_decisions=tuple(cascade_decisions),
+        full_s2_decisions=tuple(full_s2_decisions),
+        s2_invoked=tuple(s2_invoked),
+        n_directives=tuple(n_directives),
     )
 
 
 def _build_arms_bundle(
     items: Sequence[_ExtractedItem],
-    platt_probs: Sequence[float],
-    stage1_probs: Sequence[float],
-    cascade_probs: Sequence[float],
-    full_s2_probs: Sequence[float],
-    stage1_decisions: Sequence[AbstentionDecision],
-    cascade_decisions: Sequence[AbstentionDecision],
-    full_s2_decisions: Sequence[AbstentionDecision],
-    s2_invoked: Sequence[bool],
+    preds: _SplitPredictions,
     *,
     confidence: float = 0.95,
 ) -> tuple[ArmMetrics, ...]:
@@ -606,13 +649,14 @@ def _build_arms_bundle(
     raw_probs = [it.raw_score for it in items]
     base_lat = [it.retrieval_ms for it in items]
     casc_lat = [
-        it.retrieval_ms + (it.stage2_ms if invoked else 0.0) for it, invoked in zip(items, s2_invoked, strict=True)
+        it.retrieval_ms + (it.stage2_ms if invoked else 0.0)
+        for it, invoked in zip(items, preds.s2_invoked, strict=True)
     ]
     full_s2_lat = [it.retrieval_ms + it.stage2_ms for it in items]
 
     raw_dec = [AbstentionDecision.ACCEPT_LOCAL if p >= 0.5 else AbstentionDecision.REJECT_ESCALATE for p in raw_probs]
     platt_dec = [
-        AbstentionDecision.ACCEPT_LOCAL if p >= 0.5 else AbstentionDecision.REJECT_ESCALATE for p in platt_probs
+        AbstentionDecision.ACCEPT_LOCAL if p >= 0.5 else AbstentionDecision.REJECT_ESCALATE for p in preds.platt_probs
     ]
     return (
         _summarize_arm(
@@ -629,7 +673,7 @@ def _build_arms_bundle(
         _summarize_arm(
             "platt_monotonic",
             "1D monotonic Platt scaling over raw reranker proxy (preserves rank-order FPR)",
-            platt_probs,
+            preds.platt_probs,
             labels,
             corpora,
             platt_dec,
@@ -640,10 +684,10 @@ def _build_arms_bundle(
         _summarize_arm(
             "stage1_qpp_mondrian",
             f"Stage-1 {len(QPP_FEATURE_NAMES)}-feature QPP + Mondrian per-corpus Clopper-Pearson SGR",
-            stage1_probs,
+            preds.stage1_probs,
             labels,
             corpora,
-            stage1_decisions,
+            preds.stage1_decisions,
             base_lat,
             [False] * len(items),
             confidence=confidence,
@@ -651,26 +695,110 @@ def _build_arms_bundle(
         _summarize_arm(
             "stage1_stage2_cascade",
             "2-stage Mondrian cascade (Stage-1 QPP + Stage-2 set-level verifier on ambiguous band)",
-            cascade_probs,
+            preds.cascade_probs,
             labels,
             corpora,
-            cascade_decisions,
+            preds.cascade_decisions,
             casc_lat,
-            s2_invoked,
+            preds.s2_invoked,
             confidence=confidence,
         ),
         _summarize_arm(
             "full_stage2_verifier",
             "Always-on Stage-1 QPP + Stage-2 set-level rare-entity verifier (upper-bound latency)",
-            full_s2_probs,
+            preds.full_s2_probs,
             labels,
             corpora,
-            full_s2_decisions,
+            preds.full_s2_decisions,
             full_s2_lat,
             [True] * len(items),
             confidence=confidence,
         ),
     )
+
+
+def _run_stratified_cv(
+    extracted: Sequence[_ExtractedItem],
+    *,
+    n_folds: int,
+    target_risk: float,
+    confidence: float,
+) -> _SplitPredictions:
+    folds = _stratified_folds(extracted, n_folds=n_folds)
+    n = len(extracted)
+    cv_platt = [0.0] * n
+    cv_s1 = [0.0] * n
+    cv_casc = [0.0] * n
+    cv_fs2 = [0.0] * n
+    cv_d1: list[AbstentionDecision] = [AbstentionDecision.REJECT_ESCALATE] * n
+    cv_d2: list[AbstentionDecision] = [AbstentionDecision.REJECT_ESCALATE] * n
+    cv_df2: list[AbstentionDecision] = [AbstentionDecision.REJECT_ESCALATE] * n
+    cv_inv = [False] * n
+    cv_ndir: list[str | None] = [None] * n
+
+    for fold in range(n_folds):
+        train_idx = [i for i, f in enumerate(folds) if f != fold]
+        eval_idx = [i for i, f in enumerate(folds) if f == fold]
+        if not eval_idx or not train_idx:
+            continue
+        preds = _evaluate_split_pair(
+            [extracted[i] for i in train_idx],
+            [extracted[i] for i in eval_idx],
+            target_risk=target_risk,
+            confidence=confidence,
+        )
+        for pos, idx in enumerate(eval_idx):
+            cv_platt[idx] = preds.platt_probs[pos]
+            cv_s1[idx] = preds.stage1_probs[pos]
+            cv_casc[idx] = preds.cascade_probs[pos]
+            cv_fs2[idx] = preds.full_s2_probs[pos]
+            cv_d1[idx] = preds.stage1_decisions[pos]
+            cv_d2[idx] = preds.cascade_decisions[pos]
+            cv_df2[idx] = preds.full_s2_decisions[pos]
+            cv_inv[idx] = preds.s2_invoked[pos]
+            cv_ndir[idx] = preds.n_directives[pos]
+
+    return _SplitPredictions(
+        platt_probs=tuple(cv_platt),
+        stage1_probs=tuple(cv_s1),
+        cascade_probs=tuple(cv_casc),
+        full_s2_probs=tuple(cv_fs2),
+        stage1_decisions=tuple(cv_d1),
+        cascade_decisions=tuple(cv_d2),
+        full_s2_decisions=tuple(cv_df2),
+        s2_invoked=tuple(cv_inv),
+        n_directives=tuple(cv_ndir),
+    )
+
+
+def _build_item_diagnostics(
+    extracted: Sequence[_ExtractedItem],
+    cv_preds: _SplitPredictions,
+) -> tuple[ItemDiagnostic, ...]:
+    diagnostics: list[ItemDiagnostic] = []
+    for i, it in enumerate(extracted):
+        lead = it.retrieval.ranked_hits[0] if it.retrieval.ranked_hits else None
+        diagnostics.append(
+            ItemDiagnostic(
+                task_id=it.task.task_id,
+                suite=it.task.suite,
+                split=it.task.split,
+                corpus=it.corpus,
+                present=it.present,
+                raw_score=it.raw_score,
+                platt_score=cv_preds.platt_probs[i],
+                qpp_heuristic_score=it.qpp_heuristic,
+                stage1_qpp_score=cv_preds.stage1_probs[i],
+                cascade_score=cv_preds.cascade_probs[i],
+                cascade_decision=cv_preds.cascade_decisions[i].value,
+                stage2_invoked=cv_preds.s2_invoked[i],
+                n_directive=cv_preds.n_directives[i],
+                top1_doc=lead.document_id if lead is not None else "",
+                top1_page=lead.pdf_page if lead is not None else 0,
+                prompt=it.task.prompt,
+            )
+        )
+    return tuple(diagnostics)
 
 
 def run_chart2_scaffold(
@@ -699,99 +827,27 @@ def run_chart2_scaffold(
     extracted = _extract_corpus_features(tasks, index, verifier)
 
     # 1. 5-fold stratified out-of-fold CV across all items (zero train/test leakage).
-    folds = _stratified_folds(extracted, n_folds=5)
-    n = len(extracted)
-    cv_platt = [0.0] * n
-    cv_s1 = [0.0] * n
-    cv_casc = [0.0] * n
-    cv_fs2 = [0.0] * n
-    cv_d1: list[AbstentionDecision] = [AbstentionDecision.REJECT_ESCALATE] * n
-    cv_d2: list[AbstentionDecision] = [AbstentionDecision.REJECT_ESCALATE] * n
-    cv_df2: list[AbstentionDecision] = [AbstentionDecision.REJECT_ESCALATE] * n
-    cv_inv = [False] * n
-    cv_ndir: list[str | None] = [None] * n
-
-    for fold in range(5):
-        train_idx = [i for i, f in enumerate(folds) if f != fold]
-        eval_idx = [i for i, f in enumerate(folds) if f == fold]
-        if not eval_idx or not train_idx:
-            continue
-        p_pl, p_s1, p_ca, p_f2, d1, d2, df2, inv, nd = _evaluate_split_pair(
-            [extracted[i] for i in train_idx],
-            [extracted[i] for i in eval_idx],
-            target_risk=target_risk,
-            confidence=confidence,
-        )
-        for pos, idx in enumerate(eval_idx):
-            cv_platt[idx] = p_pl[pos]
-            cv_s1[idx] = p_s1[pos]
-            cv_casc[idx] = p_ca[pos]
-            cv_fs2[idx] = p_f2[pos]
-            cv_d1[idx] = d1[pos]
-            cv_d2[idx] = d2[pos]
-            cv_df2[idx] = df2[pos]
-            cv_inv[idx] = inv[pos]
-            cv_ndir[idx] = nd[pos]
-
-    cv_arms = _build_arms_bundle(
-        extracted, cv_platt, cv_s1, cv_casc, cv_fs2, cv_d1, cv_d2, cv_df2, cv_inv, confidence=confidence
-    )
+    cv_preds = _run_stratified_cv(extracted, n_folds=5, target_risk=target_risk, confidence=confidence)
+    cv_arms = _build_arms_bundle(extracted, cv_preds, confidence=confidence)
 
     # 2. Strict dev -> holdout split evaluation.
     dev_items = [it for it in extracted if it.task.split == "dev"]
     holdout_items = [it for it in extracted if it.task.split == "holdout"]
     if dev_items and holdout_items:
-        h_pl, h_s1, h_ca, h_f2, h_d1, h_d2, h_df2, h_inv, _ = _evaluate_split_pair(
-            dev_items, holdout_items, target_risk=target_risk, confidence=confidence
-        )
-        holdout_arms = _build_arms_bundle(
-            holdout_items, h_pl, h_s1, h_ca, h_f2, h_d1, h_d2, h_df2, h_inv, confidence=confidence
-        )
+        holdout_preds = _evaluate_split_pair(dev_items, holdout_items, target_risk=target_risk, confidence=confidence)
+        holdout_arms = _build_arms_bundle(holdout_items, holdout_preds, confidence=confidence)
     else:
         holdout_arms = cv_arms
 
     # 3. Abstention-suite-only slice (using out-of-fold CV predictions).
     abs_idx = [i for i, it in enumerate(extracted) if it.task.suite == "abstention"]
-    if abs_idx:
-        abstention_only_arms = _build_arms_bundle(
-            [extracted[i] for i in abs_idx],
-            [cv_platt[i] for i in abs_idx],
-            [cv_s1[i] for i in abs_idx],
-            [cv_casc[i] for i in abs_idx],
-            [cv_fs2[i] for i in abs_idx],
-            [cv_d1[i] for i in abs_idx],
-            [cv_d2[i] for i in abs_idx],
-            [cv_df2[i] for i in abs_idx],
-            [cv_inv[i] for i in abs_idx],
-            confidence=confidence,
-        )
-    else:
-        abstention_only_arms = cv_arms
+    abstention_only_arms = (
+        _build_arms_bundle([extracted[i] for i in abs_idx], cv_preds.select(abs_idx), confidence=confidence)
+        if abs_idx
+        else cv_arms
+    )
 
-    diagnostics: list[ItemDiagnostic] = []
-    for i, it in enumerate(extracted):
-        lead = it.retrieval.ranked_hits[0] if it.retrieval.ranked_hits else None
-        diagnostics.append(
-            ItemDiagnostic(
-                task_id=it.task.task_id,
-                suite=it.task.suite,
-                split=it.task.split,
-                corpus=it.corpus,
-                present=it.present,
-                raw_score=it.raw_score,
-                platt_score=cv_platt[i],
-                qpp_heuristic_score=it.qpp_heuristic,
-                stage1_qpp_score=cv_s1[i],
-                cascade_score=cv_casc[i],
-                cascade_decision=cv_d2[i].value,
-                stage2_invoked=cv_inv[i],
-                n_directive=cv_ndir[i],
-                top1_doc=lead.document_id if lead is not None else "",
-                top1_page=lead.pdf_page if lead is not None else 0,
-                prompt=it.task.prompt,
-            )
-        )
-
+    n = len(extracted)
     n_present = sum(1 for it in extracted if it.present)
     return Chart2Report(
         corpus_dir=str(corpus_dir),
@@ -807,7 +863,7 @@ def run_chart2_scaffold(
         cv_arms=cv_arms,
         holdout_arms=holdout_arms,
         abstention_only_arms=abstention_only_arms,
-        items=tuple(diagnostics),
+        items=_build_item_diagnostics(extracted, cv_preds),
     )
 
 

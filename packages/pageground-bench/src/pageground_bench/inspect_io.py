@@ -134,26 +134,41 @@ class CompareReport:
         }
 
 
+_SCORE_LABELS: dict[str, float] = {
+    "C": 1.0,
+    "CORRECT": 1.0,
+    "TRUE": 1.0,
+    "PASS": 1.0,
+    "YES": 1.0,
+    "P": 0.5,
+    "PARTIAL": 0.5,
+    "I": 0.0,
+    "INCORRECT": 0.0,
+    "FALSE": 0.0,
+    "FAIL": 0.0,
+    "NO": 0.0,
+}
+
+
+def _coerce_score_str(raw: str) -> float:
+    cleaned = raw.strip().upper()
+    if cleaned in _SCORE_LABELS:
+        return _SCORE_LABELS[cleaned]
+    try:
+        return float(cleaned)
+    except ValueError:
+        return 0.0
+
+
 def _coerce_score_float(raw: object) -> float:
     if isinstance(raw, bool):
         return 1.0 if raw else 0.0
     if isinstance(raw, int | float):
         return float(raw)
     if isinstance(raw, str):
-        s = raw.strip().upper()
-        if s in {"C", "CORRECT", "TRUE", "PASS", "YES"}:
-            return 1.0
-        if s in {"P", "PARTIAL"}:
-            return 0.5
-        if s in {"I", "INCORRECT", "FALSE", "FAIL", "NO"}:
-            return 0.0
-        try:
-            return float(s)
-        except ValueError:
-            return 0.0
+        return _coerce_score_str(raw)
     if isinstance(raw, Mapping) and raw:
-        nums = [_coerce_score_float(v) for v in raw.values()]
-        return statistics.fmean(nums)
+        return statistics.fmean(_coerce_score_float(v) for v in raw.values())
     return 0.0
 
 
@@ -188,6 +203,44 @@ def _extract_confidence(sample: EvalSample, scorer_name: str, key: str) -> str |
     return None
 
 
+def _sample_to_record(
+    sample: EvalSample,
+    *,
+    chosen: str,
+    pass_threshold: float,
+    confidence_key: str,
+) -> SampleRecord:
+    has_error = sample.error is not None
+    score_obj = (sample.scores or {}).get(chosen)
+    score_val = 0.0 if (has_error or score_obj is None) else _coerce_score_float(score_obj.value)
+    meta_passed = (
+        score_obj.metadata.get("passed") if score_obj is not None and isinstance(score_obj.metadata, Mapping) else None
+    )
+    if has_error:
+        passed = False
+    elif isinstance(meta_passed, bool):
+        passed = meta_passed
+    else:
+        passed = score_val >= pass_threshold
+
+    in_tok, out_tok, cr_tok, cw_tok, cost = _sample_usage(sample)
+    secs = float(sample.working_time if sample.working_time is not None else (sample.total_time or 0.0))
+    return SampleRecord(
+        sample_id=str(sample.id),
+        epoch=int(sample.epoch or 1),
+        score=score_val,
+        passed=passed,
+        has_error=has_error,
+        seconds=secs,
+        input_tokens=in_tok,
+        output_tokens=out_tok,
+        cache_read_tokens=cr_tok,
+        cache_write_tokens=cw_tok,
+        cost_usd=cost,
+        confidence=_extract_confidence(sample, chosen, confidence_key),
+    )
+
+
 def load_samples_from_eval_log(
     log_or_path: EvalLog | str | Path,
     *,
@@ -199,41 +252,10 @@ def load_samples_from_eval_log(
     log = log_or_path if isinstance(log_or_path, EvalLog) else read_eval_log(str(log_or_path))
     raw_samples = list(log.samples or [])
     chosen = _pick_scorer_name(raw_samples, scorer_name)
-    records: list[SampleRecord] = []
-    for sample in raw_samples:
-        has_error = sample.error is not None
-        score_obj = (sample.scores or {}).get(chosen)
-        score_val = 0.0 if (has_error or score_obj is None) else _coerce_score_float(score_obj.value)
-        meta_passed = (
-            score_obj.metadata.get("passed")
-            if score_obj is not None and isinstance(score_obj.metadata, Mapping)
-            else None
-        )
-        if has_error:
-            passed = False
-        elif isinstance(meta_passed, bool):
-            passed = meta_passed
-        else:
-            passed = score_val >= pass_threshold
-
-        in_tok, out_tok, cr_tok, cw_tok, cost = _sample_usage(sample)
-        secs = float(sample.working_time if sample.working_time is not None else (sample.total_time or 0.0))
-        records.append(
-            SampleRecord(
-                sample_id=str(sample.id),
-                epoch=int(sample.epoch or 1),
-                score=score_val,
-                passed=passed,
-                has_error=has_error,
-                seconds=secs,
-                input_tokens=in_tok,
-                output_tokens=out_tok,
-                cache_read_tokens=cr_tok,
-                cache_write_tokens=cw_tok,
-                cost_usd=cost,
-                confidence=_extract_confidence(sample, chosen, confidence_key),
-            )
-        )
+    records = [
+        _sample_to_record(sample, chosen=chosen, pass_threshold=pass_threshold, confidence_key=confidence_key)
+        for sample in raw_samples
+    ]
     return log, chosen, records
 
 
@@ -315,6 +337,27 @@ def summarize_eval_log(
     return _build_run_report(log, log_or_path, chosen, records)
 
 
+def _group_records_by_id(records: Sequence[SampleRecord]) -> dict[str, list[SampleRecord]]:
+    grouped: dict[str, list[SampleRecord]] = defaultdict(list)
+    for rec in records:
+        grouped[rec.sample_id].append(rec)
+    return grouped
+
+
+def _paired_case_vectors(
+    shared: Sequence[str],
+    base_by_id: Mapping[str, Sequence[SampleRecord]],
+    cand_by_id: Mapping[str, Sequence[SampleRecord]],
+) -> tuple[list[float], list[float], list[bool], list[bool], tuple[str, ...], tuple[str, ...]]:
+    a_scores = [statistics.fmean(r.score for r in base_by_id[sid]) for sid in shared]
+    b_scores = [statistics.fmean(r.score for r in cand_by_id[sid]) for sid in shared]
+    a_ok = [all(r.passed for r in base_by_id[sid]) for sid in shared]
+    b_ok = [all(r.passed for r in cand_by_id[sid]) for sid in shared]
+    fixed = tuple(sid for sid, ok_a, ok_b in zip(shared, a_ok, b_ok, strict=True) if (not ok_a) and ok_b)
+    newly_wrong = tuple(sid for sid, ok_a, ok_b in zip(shared, a_ok, b_ok, strict=True) if ok_a and (not ok_b))
+    return a_scores, b_scores, a_ok, b_ok, fixed, newly_wrong
+
+
 def compare_eval_logs(
     baseline_log: EvalLog | str | Path,
     candidate_log: EvalLog | str | Path,
@@ -334,21 +377,10 @@ def compare_eval_logs(
     base_rep = _build_run_report(base_eval, baseline_log, base_chosen, base_rows)
     cand_rep = _build_run_report(cand_eval, candidate_log, cand_chosen, cand_rows)
 
-    base_by_id: dict[str, list[SampleRecord]] = defaultdict(list)
-    cand_by_id: dict[str, list[SampleRecord]] = defaultdict(list)
-    for r in base_rows:
-        base_by_id[r.sample_id].append(r)
-    for r in cand_rows:
-        cand_by_id[r.sample_id].append(r)
-
+    base_by_id = _group_records_by_id(base_rows)
+    cand_by_id = _group_records_by_id(cand_rows)
     shared = sorted(set(base_by_id) & set(cand_by_id))
-    a_scores = [statistics.fmean(r.score for r in base_by_id[sid]) for sid in shared]
-    b_scores = [statistics.fmean(r.score for r in cand_by_id[sid]) for sid in shared]
-    a_ok = [all(r.passed for r in base_by_id[sid]) for sid in shared]
-    b_ok = [all(r.passed for r in cand_by_id[sid]) for sid in shared]
-
-    fixed = tuple(sid for sid, ok_a, ok_b in zip(shared, a_ok, b_ok, strict=True) if (not ok_a) and ok_b)
-    newly_wrong = tuple(sid for sid, ok_a, ok_b in zip(shared, a_ok, b_ok, strict=True) if ok_a and (not ok_b))
+    a_scores, b_scores, a_ok, b_ok, fixed, newly_wrong = _paired_case_vectors(shared, base_by_id, cand_by_id)
 
     p50_a = base_rep.operational.seconds_p50
     p50_b = cand_rep.operational.seconds_p50

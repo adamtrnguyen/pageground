@@ -171,6 +171,18 @@ def evaluate_pair(
     )
 
 
+def _mean_dimension_scores(
+    score_maps: Sequence[Mapping[str, float]],
+    all_dims: Sequence[str],
+) -> dict[str, float]:
+    out: dict[str, float] = {}
+    for dim in all_dims:
+        vals = [scores[dim] for scores in score_maps if dim in scores]
+        if vals:
+            out[dim] = round(statistics.fmean(vals), 4)
+    return out
+
+
 def summarize_pairwise(verdicts: Sequence[PairwiseCaseVerdict]) -> PairwiseSummary:
     """Aggregate debiased pairwise verdicts into win rates, flip rate, and exact sign test."""
     n = len(verdicts)
@@ -182,16 +194,8 @@ def summarize_pairwise(verdicts: Sequence[PairwiseCaseVerdict]) -> PairwiseSumma
     judged = n - short_circ
 
     all_dims = sorted({d for v in verdicts for d in (*v.scores_a, *v.scores_b)})
-    mean_a = {
-        d: round(statistics.fmean(v.scores_a[d] for v in verdicts if d in v.scores_a), 4)
-        for d in all_dims
-        if any(d in v.scores_a for v in verdicts)
-    }
-    mean_b = {
-        d: round(statistics.fmean(v.scores_b[d] for v in verdicts if d in v.scores_b), 4)
-        for d in all_dims
-        if any(d in v.scores_b for v in verdicts)
-    }
+    mean_a = _mean_dimension_scores([v.scores_a for v in verdicts], all_dims)
+    mean_b = _mean_dimension_scores([v.scores_b for v in verdicts], all_dims)
 
     return PairwiseSummary(
         n_cases=n,

@@ -33,8 +33,12 @@ def tokenize_words(text: str) -> list[str]:
 
 
 def resolve_doc_id(citation: Mapping[str, object]) -> str | None:
-    val = citation.get("document_id") or citation.get("uuid")
+    val = citation.get("document_id")
     return str(val) if val else None
+
+
+def _extract_mapping_list(raw: object) -> list[Mapping[str, object]]:
+    return [item for item in raw if isinstance(item, Mapping)] if isinstance(raw, list) else []
 
 
 def extract_last_json_object(reply: str) -> dict[str, object] | None:
@@ -99,6 +103,8 @@ def _cost_channel(
 def _is_expected_page(expected_pages: Sequence[object], citation: Mapping[str, object]) -> bool:
     cid = resolve_doc_id(citation)
     page = citation.get("pdf_page")
+    if isinstance(page, bool) or not isinstance(page, int):
+        return False
     for pair in expected_pages:
         if isinstance(pair, (list, tuple)) and len(pair) == 2 and str(pair[0]) == cid and pair[1] == page:
             return True
@@ -113,8 +119,7 @@ def _score_abstention(
 ) -> TaskScore:
     want_absent = bool(expected.get("absent", False))
     got_abstain = bool(answer.get("abstain", False))
-    raw_cits = answer.get("citations")
-    cits = [c for c in raw_cits if isinstance(c, Mapping)] if isinstance(raw_cits, list) else []
+    cits = _extract_mapping_list(answer.get("citations"))
 
     if want_absent:
         hallucinated = bool(cits)
@@ -152,19 +157,23 @@ def _score_coverage(
 ) -> TaskScore:
     want_covered = bool(expected.get("covered", True))
     got_covered = answer.get("covered")
-    raw_cits = answer.get("citations")
-    cits = [c for c in raw_cits if isinstance(c, Mapping)] if isinstance(raw_cits, list) else []
+    cits = _extract_mapping_list(answer.get("citations"))
     verified = [quote_found(c, lookup_page) for c in cits]
     answering_pages = expected.get("answering_pages")
     expected_pairs = answering_pages if isinstance(answering_pages, list) else []
     hits_answering = any(_is_expected_page(expected_pairs, c) for c in cits)
 
-    prov = (sum(verified) / len(verified)) if verified else 0.0
-    task = 1.0 if (got_covered is want_covered and (hits_answering or not want_covered)) else 0.0
-    passed = (got_covered is want_covered) and (
-        not want_covered or (bool(verified) and all(verified) and hits_answering)
-    )
-    channels = RewardChannels(1.0, prov if want_covered else (0.0 if cits else 1.0), task, cost_score)
+    all_quotes_ok = bool(verified) and all(verified)
+    covered_ok = got_covered is want_covered
+    if want_covered:
+        prov = (sum(verified) / len(verified)) if verified else 0.0
+        task = 1.0 if (covered_ok and hits_answering) else 0.0
+        passed = covered_ok and all_quotes_ok and hits_answering
+    else:
+        prov = 0.0 if cits else 1.0
+        task = 1.0 if covered_ok else 0.0
+        passed = covered_ok
+    channels = RewardChannels(1.0, prov, task, cost_score)
     return TaskScore(
         score=1.0 if passed else 0.0,
         passed=passed,
@@ -174,37 +183,39 @@ def _score_coverage(
     )
 
 
+def _tally_claim_verdicts(
+    claims: Mapping[str, Mapping[str, object]],
+    want_verdicts: Mapping[object, object],
+    lookup_page: PageLookup,
+) -> tuple[int, int]:
+    right_verdicts = 0
+    verified_quotes = 0
+    for cid, want_v in want_verdicts.items():
+        claim = claims.get(str(cid))
+        if claim is None:
+            continue
+        if str(claim.get("verdict") or "").strip().lower() == str(want_v).strip().lower():
+            right_verdicts += 1
+        cit = claim.get("citation")
+        if isinstance(cit, Mapping) and quote_found(cit, lookup_page):
+            verified_quotes += 1
+    return right_verdicts, verified_quotes
+
+
 def _score_factcheck(
     answer: Mapping[str, object],
     expected: Mapping[str, object],
     lookup_page: PageLookup,
     cost_score: float,
 ) -> TaskScore:
-    raw_claims = answer.get("claims")
-    claims = (
-        {str(c.get("id")): c for c in raw_claims if isinstance(c, Mapping) and c.get("id")}
-        if isinstance(raw_claims, list)
-        else {}
-    )
+    claims = {str(c.get("id")): c for c in _extract_mapping_list(answer.get("claims")) if c.get("id")}
     raw_expected = expected.get("verdicts")
     want_verdicts = raw_expected if isinstance(raw_expected, Mapping) else {}
     if not want_verdicts:
         return TaskScore(0.0, False, RewardChannels(1.0, 0.0, 0.0, cost_score), "empty expected verdicts", {})
 
-    right_verdicts = 0
-    verified_quotes = 0
     total_claims = len(want_verdicts)
-    for cid, want_v in want_verdicts.items():
-        claim = claims.get(str(cid))
-        if claim is None:
-            continue
-        verdict_ok = str(claim.get("verdict") or "").strip().lower() == str(want_v).strip().lower()
-        cit = claim.get("citation")
-        cit_ok = isinstance(cit, Mapping) and quote_found(cit, lookup_page)
-        if cit_ok:
-            verified_quotes += 1
-        if verdict_ok:
-            right_verdicts += 1
+    right_verdicts, verified_quotes = _tally_claim_verdicts(claims, want_verdicts, lookup_page)
 
     task_acc = right_verdicts / total_claims
     prov_acc = verified_quotes / total_claims
@@ -221,6 +232,13 @@ def _score_factcheck(
     )
 
 
+def _section_quote_ok(answer: Mapping[str, object], lookup_page: PageLookup) -> bool:
+    raw_quote = answer.get("quote")
+    if not isinstance(raw_quote, str) or not raw_quote.strip():
+        return True
+    return quote_found(answer, lookup_page)
+
+
 def _score_section(
     answer: Mapping[str, object],
     expected: Mapping[str, object],
@@ -235,10 +253,11 @@ def _score_section(
     got_page = answer.get("pdf_page")
     got_sec = str(answer.get("section") or "").strip().lower()
 
-    page_ok = got_doc == want_doc and got_page == want_page
+    doc_ok = got_doc == want_doc
+    page_int_ok = isinstance(got_page, int) and not isinstance(got_page, bool) and got_page == want_page
+    page_ok = doc_ok and page_int_ok
     sec_ok = not want_sec or (want_sec in got_sec)
-    has_quote = isinstance(answer.get("quote"), str) and bool(str(answer.get("quote")).strip())
-    prov = 1.0 if (page_ok and (not has_quote or quote_found(answer, lookup_page))) else 0.0
+    prov = 1.0 if (page_ok and _section_quote_ok(answer, lookup_page)) else 0.0
     task = 1.0 if (page_ok and sec_ok) else (0.5 if page_ok else 0.0)
     passed = page_ok and sec_ok and prov == 1.0
     channels = RewardChannels(1.0, prov, task, cost_score)
@@ -247,8 +266,23 @@ def _score_section(
         passed=passed,
         channels=channels,
         explanation=f"doc={got_doc!r}, pdf_page={got_page} (want {want_page}), section={got_sec!r}",
-        details={"doc_ok": got_doc == want_doc, "page_ok": page_ok, "section_ok": sec_ok},
+        details={"doc_ok": doc_ok, "page_ok": page_ok, "section_ok": sec_ok},
     )
+
+
+def _collect_issue_support(
+    issue: Mapping[str, object],
+    lookup_page: PageLookup,
+) -> tuple[list[bool], set[str]]:
+    verified: list[bool] = []
+    issue_docs: set[str] = set()
+    for pos in _extract_mapping_list(issue.get("positions")):
+        for sup in _extract_mapping_list(pos.get("support")):
+            ok = quote_found(sup, lookup_page)
+            verified.append(ok)
+            if ok and (did := resolve_doc_id(sup)) is not None:
+                issue_docs.add(did)
+    return verified, issue_docs
 
 
 def _score_syntopical(
@@ -257,30 +291,16 @@ def _score_syntopical(
     lookup_page: PageLookup,
     cost_score: float,
 ) -> TaskScore:
-    raw_issues = answer.get("issues")
-    issues = [i for i in raw_issues if isinstance(i, Mapping)] if isinstance(raw_issues, list) else []
-    support: list[Mapping[str, object]] = []
+    verified: list[bool] = []
+    verified_docs: set[str] = set()
     contrasting_issues = 0
-    for issue in issues:
-        raw_positions = issue.get("positions")
-        positions = [p for p in raw_positions if isinstance(p, Mapping)] if isinstance(raw_positions, list) else []
-        issue_docs: set[str] = set()
-        for pos in positions:
-            raw_sup = pos.get("support")
-            sups = [s for s in raw_sup if isinstance(s, Mapping)] if isinstance(raw_sup, list) else []
-            for s in sups:
-                support.append(s)
-                if quote_found(s, lookup_page):
-                    did = resolve_doc_id(s)
-                    if did:
-                        issue_docs.add(did)
+    for issue in _extract_mapping_list(answer.get("issues")):
+        issue_verified, issue_docs = _collect_issue_support(issue, lookup_page)
+        verified.extend(issue_verified)
+        verified_docs.update(issue_docs)
         if len(issue_docs) >= 2:
             contrasting_issues += 1
 
-    verified = [quote_found(s, lookup_page) for s in support]
-    verified_docs = {
-        did for s, ok in zip(support, verified, strict=True) if ok and (did := resolve_doc_id(s)) is not None
-    }
     min_docs = coerce_int(expected.get("min_docs"), default=2)
     min_issues = coerce_int(expected.get("min_issues"), default=1)
     prov = (sum(verified) / len(verified)) if verified else 0.0
@@ -341,6 +361,15 @@ def score_task(
     return scorers[task.suite](parsed, task.expected, lookup_page, cost_score)
 
 
+def _zscore_column(values: Sequence[float], eps: float) -> list[float]:
+    n = len(values)
+    mean = sum(values) / n
+    std = math.sqrt(sum((x - mean) ** 2 for x in values) / n)
+    if std < eps:
+        return [0.0] * n
+    return [(x - mean) / (std + eps) for x in values]
+
+
 def gdpo_channel_advantages(
     group_channels: Sequence[RewardChannels],
     *,
@@ -355,24 +384,12 @@ def gdpo_channel_advantages(
     n = len(group_channels)
     if n == 0:
         return []
-    cols = [
+    cols = (
         [c.format_score for c in group_channels],
         [c.provenance_score for c in group_channels],
         [c.task_score for c in group_channels],
         [c.cost_score for c in group_channels],
-    ]
-    z_cols: list[list[float]] = []
-    for col in cols:
-        mean = sum(col) / n
-        std = math.sqrt(sum((x - mean) ** 2 for x in col) / n)
-        if std < eps:
-            z_cols.append([0.0] * n)
-        else:
-            z_cols.append([(x - mean) / (std + eps) for x in col])
-
+    )
+    z_cols = [_zscore_column(col, eps) for col in cols]
     combined = [sum(w * z_cols[c_idx][i] for c_idx, w in enumerate(weights)) for i in range(n)]
-    c_mean = sum(combined) / n
-    c_std = math.sqrt(sum((x - c_mean) ** 2 for x in combined) / n)
-    if c_std < eps:
-        return [0.0] * n
-    return [round((x - c_mean) / (c_std + eps), 6) for x in combined]
+    return [round(z, 6) for z in _zscore_column(combined, eps)]

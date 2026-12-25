@@ -24,6 +24,7 @@ from pageground_core.corpus import (
 from pageground_core.schema import DocumentRecord, PageRecord, SectionRecord
 from pageground_env.app import create_app as create_env_app
 from pageground_env.retrieval import LanceDBEnvBackend, ParquetCorpusBackend, open_corpus_backend
+from tests.fakes import FakeLanceDBModule
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 
@@ -324,84 +325,6 @@ def _write_synthetic_scaffold(path: Path) -> None:
     path.write_text(json.dumps(payload, indent=2), encoding="utf-8")
 
 
-class _FakeLanceQuery:
-    def __init__(self, rows: list[dict[str, object]], query_text: str = "") -> None:
-        self._rows = list(rows)
-        self._query_text = query_text.lower()
-        self._limit = len(rows)
-
-    def where(self, expr: str, prefilter: bool = True) -> _FakeLanceQuery:
-        del prefilter
-        filtered = self._rows
-        for clause in expr.split(" AND "):
-            key, val = [part.strip() for part in clause.split("=", maxsplit=1)]
-            if val.startswith("'") and val.endswith("'"):
-                target: object = val[1:-1]
-                filtered = [r for r in filtered if str(r.get(key)) == target]
-            else:
-                target_int = int(val)
-                filtered = [r for r in filtered if int(str(r.get(key, -1))) == target_int]
-        self._rows = filtered
-        return self
-
-    def limit(self, n: int) -> _FakeLanceQuery:
-        self._limit = n
-        return self
-
-    def to_list(self) -> list[dict[str, object]]:
-        if not self._query_text:
-            return self._rows[: self._limit]
-        q_toks = {t for t in self._query_text.split() if len(t) > 2}
-        scored: list[tuple[float, dict[str, object]]] = []
-        for row in self._rows:
-            txt = str(row.get("text", "")).lower()
-            hits = sum(1 for tok in q_toks if tok in txt)
-            if hits > 0:
-                scored.append((float(hits), {**row, "_score": float(hits)}))
-        scored.sort(key=lambda pair: -pair[0])
-        return [r for _, r in scored[: self._limit]]
-
-
-class _FakeLanceTable:
-    def __init__(self, rows: list[dict[str, object]]) -> None:
-        self.rows = list(rows)
-        self.fts_columns: list[str] = []
-
-    def create_fts_index(self, col: str, replace: bool = True) -> None:
-        del replace
-        self.fts_columns.append(col)
-
-    def search(self, query_text: str | None = None, query_type: str | None = None) -> _FakeLanceQuery:
-        del query_type
-        return _FakeLanceQuery(self.rows, query_text or "")
-
-
-class _FakeLanceDBConnection:
-    def __init__(self) -> None:
-        self.tables: dict[str, _FakeLanceTable] = {}
-
-    def create_table(self, name: str, data: list[dict[str, object]], mode: str = "overwrite") -> _FakeLanceTable:
-        del mode
-        tbl = _FakeLanceTable(data)
-        self.tables[name] = tbl
-        return tbl
-
-    def open_table(self, name: str) -> _FakeLanceTable:
-        return self.tables[name]
-
-    def list_tables(self) -> list[str]:
-        return sorted(self.tables)
-
-
-class _FakeLanceDBModule:
-    def __init__(self) -> None:
-        self.connections: dict[str, _FakeLanceDBConnection] = {}
-
-    def connect(self, path: str) -> _FakeLanceDBConnection:
-        Path(path).mkdir(parents=True, exist_ok=True)
-        return self.connections.setdefault(path, _FakeLanceDBConnection())
-
-
 def test_parquet_and_lancedb_backends_in_openenv_and_inspect(tmp_path: Path) -> None:
     corpus_dir = tmp_path / "corpus"
     counts = export_corpus_parquet([_SyntheticMultiCorpusSource()], corpus_dir)
@@ -452,7 +375,7 @@ def test_parquet_and_lancedb_backends_in_openenv_and_inspect(tmp_path: Path) -> 
     assert first_meta["status"] == "draft_scaffold"
 
     # LanceDBEnvBackend with dependency-injected fake module (zero monkeypatch).
-    fake_lancedb = _FakeLanceDBModule()
+    fake_lancedb = FakeLanceDBModule()
     lance_info = build_lancedb_index(corpus_dir, corpus_dir / "index.lance", lancedb_module=fake_lancedb)
     assert lance_info["built"] is True
 

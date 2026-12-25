@@ -12,11 +12,10 @@ from typing import Annotated, Literal, TypeVar
 
 import typer
 import uvicorn
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
+from fastapi.concurrency import run_in_threadpool
+from fastapi.responses import JSONResponse
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field
-from starlette.concurrency import run_in_threadpool
-from starlette.requests import Request
-from starlette.responses import JSONResponse
 
 from pageground_serve.config import CorpusRegistry, ServeSettings
 from pageground_serve.store import Embedder, LanceDBBackend, Reranker

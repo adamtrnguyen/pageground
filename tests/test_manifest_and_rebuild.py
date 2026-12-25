@@ -7,7 +7,6 @@ import json
 import re
 import time
 from pathlib import Path
-from typing import Any
 
 import pyarrow.parquet as pq
 import pymupdf
@@ -22,12 +21,14 @@ from pageground_core.sources import (
     ChecksumMismatchError,
     CorpusManifest,
     DownloadCache,
+    FetchBytesFn,
     ManifestTarget,
     build_corpus_from_manifest,
     load_corpus_manifest,
     parse_html_sections,
     render_locked_manifest_toml,
 )
+from tests.fakes import FakeLanceDBModule
 
 _ARXIV_VERSION_RE = re.compile(r"v\d+$")
 
@@ -63,41 +64,7 @@ def _make_html(title: str, anchor: str) -> bytes:
     return html.encode("utf-8")
 
 
-class _FakeLanceTable:
-    def __init__(self, rows: list[dict[str, Any]]) -> None:
-        self.rows = rows
-        self.fts_columns: list[str] = []
-
-    def create_fts_index(self, column: str, *, replace: bool = False) -> None:
-        del replace
-        self.fts_columns.append(column)
-
-
-class _FakeLanceDb:
-    def __init__(self) -> None:
-        self.tables: dict[str, _FakeLanceTable] = {}
-
-    def create_table(self, name: str, *, data: list[dict[str, Any]], mode: str = "create") -> _FakeLanceTable:
-        del mode
-        tbl = _FakeLanceTable(list(data))
-        self.tables[name] = tbl
-        return tbl
-
-    def open_table(self, name: str) -> _FakeLanceTable:
-        return self.tables[name]
-
-
-class _FakeLanceModule:
-    def __init__(self) -> None:
-        self.connected_paths: list[str] = []
-        self.db = _FakeLanceDb()
-
-    def connect(self, path: str) -> _FakeLanceDb:
-        self.connected_paths.append(path)
-        return self.db
-
-
-def _fake_fetcher_factory() -> tuple[Any, list[str]]:
+def _fake_fetcher_factory() -> tuple[FetchBytesFn, list[str]]:
     pdf_cache = {
         "openstax": _make_pdf("OpenStax Textbook"),
         "arxiv": _make_pdf("arXiv Paper"),
@@ -368,7 +335,7 @@ def test_deterministic_parquet_rebuild_cache_reuse_lock_and_lancedb_index(tmp_pa
         verify_built_corpus(out_2)
 
     # Verify optional LanceDB index build with injected fake lancedb module
-    fake_lance = _FakeLanceModule()
+    fake_lance = FakeLanceDBModule()
     out_3 = tmp_path / "build_with_index"
     r3 = build_corpus_from_manifest(
         manifest=locked,
@@ -382,8 +349,8 @@ def test_deterministic_parquet_rebuild_cache_reuse_lock_and_lancedb_index(tmp_pa
     )
     assert r3.lancedb_index["built"] is True
     assert r3.lancedb_index["fts_index"] is True
-    assert set(fake_lance.db.tables) == {"documents", "pages", "toc", "chunks"}
-    assert fake_lance.db.tables["chunks"].fts_columns == ["text"]
+    assert set(fake_lance.last_connection.tables) == {"documents", "pages", "toc", "chunks"}
+    assert fake_lance.last_connection.tables["chunks"].fts_columns == ["text"]
 
 
 def test_cli_build_corpus_profiles_execute_and_validate_corpus(tmp_path: Path) -> None:

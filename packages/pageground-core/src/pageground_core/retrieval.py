@@ -411,6 +411,27 @@ class ParquetChunkIndex:
             snippet=m.text[:260],
         )
 
+    def _accumulate_bm25(
+        self,
+        q_tokens: Sequence[str],
+        corpus: str,
+        document_id: str,
+    ) -> dict[int, float]:
+        n_docs = max(1, len(self._metas))
+        accum: dict[int, float] = defaultdict(float)
+        for tok in q_tokens:
+            postings = self._lex_postings.get(tok)
+            if not postings:
+                continue
+            df = self._lex_df[tok]
+            idf = math.log(1.0 + (n_docs - df + 0.5) / (df + 0.5))
+            for idx, freq in postings:
+                if not self._matches_filter(idx, corpus, document_id):
+                    continue
+                denom = freq + self._k1 * (1.0 - self._b + self._b * (self._metas[idx].length / self._avgdl))
+                accum[idx] += idf * (freq * (self._k1 + 1.0) / denom)
+        return accum
+
     def search_lexical(
         self,
         query: str,
@@ -426,22 +447,7 @@ class ParquetChunkIndex:
         q_tokens = tokenize_words(f"{query} {terms}")
         if not q_tokens:
             return []
-        n_docs = max(1, len(self._metas))
-        accum: dict[int, float] = defaultdict(float)
-        for tok in q_tokens:
-            postings = self._lex_postings.get(tok)
-            if not postings:
-                continue
-            df = self._lex_df[tok]
-            idf = math.log(1.0 + (n_docs - df + 0.5) / (df + 0.5))
-            for idx, freq in postings:
-                meta = self._metas[idx]
-                if corpus and meta.corpus != corpus:
-                    continue
-                if document_id and meta.document_id != document_id:
-                    continue
-                denom = freq + self._k1 * (1.0 - self._b + self._b * (meta.length / self._avgdl))
-                accum[idx] += idf * (freq * (self._k1 + 1.0) / denom)
+        accum = self._accumulate_bm25(q_tokens, corpus, document_id)
         if not accum:
             return []
         ranked = sorted(
@@ -505,6 +511,17 @@ class ParquetChunkIndex:
         pair_scorer: Callable[[str, Sequence[ChunkSearchHit]], Sequence[float]] | None = None,
     ) -> MultiChannelRetrieval:
         """Run lexical + dense-proxy hybrid search with convex rank-score fusion and optional pair reranker."""
+        if k <= 0:
+            return MultiChannelRetrieval(
+                query=query,
+                terms=terms,
+                corpus=corpus or "all",
+                lexical_hits=(),
+                dense_hits=(),
+                fused_hits=(),
+                rerank_scores=(),
+                ranked_hits=(),
+            )
         fetch = max(k, pool_k)
         lex_hits = self.search_lexical(query, terms=terms, corpus=corpus, document_id=document_id, k=fetch)
         dense_hits = self.search_dense_proxy(query, terms=terms, corpus=corpus, document_id=document_id, k=fetch)
@@ -538,7 +555,7 @@ class ParquetChunkIndex:
                     text=hit.text,
                     snippet=hit.snippet,
                 )
-                for hit, score in ordered[: max(1, k)]
+                for hit, score in ordered[:k]
             )
         else:
             ranked_hits = tuple(
@@ -554,7 +571,7 @@ class ParquetChunkIndex:
                     text=cand.item.text,
                     snippet=cand.item.snippet,
                 )
-                for cand in fused[: max(1, k)]
+                for cand in fused[:k]
             )
 
         return MultiChannelRetrieval(

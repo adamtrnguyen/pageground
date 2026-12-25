@@ -173,10 +173,14 @@ def quantile(sorted_vals: Sequence[float], q: float) -> float:
     pos = max(0.0, min(1.0, q)) * (len(sorted_vals) - 1)
     lo = int(math.floor(pos))
     hi = int(math.ceil(pos))
-    if lo == hi:
-        return float(sorted_vals[lo])
+    lo_val = float(sorted_vals[lo])
+    hi_val = float(sorted_vals[hi])
+    if lo == hi or lo_val == hi_val:
+        return lo_val
     frac = pos - lo
-    return float(sorted_vals[lo]) * (1.0 - frac) + float(sorted_vals[hi]) * frac
+    delta = hi_val - lo_val
+    interp = (lo_val * (1.0 - frac) + hi_val * frac) if math.isinf(delta) else (lo_val + frac * delta)
+    return min(hi_val, max(lo_val, interp))
 
 
 def wilson_ci(k: int, n: int, *, confidence: float = 0.95) -> ProportionCI:
@@ -265,6 +269,18 @@ def bootstrap_ci(
     )
 
 
+def _binomial_half_tail(m: int, n_d: int) -> tuple[float, float]:
+    log_half = -n_d * math.log(2.0)
+
+    def _log_term(j: int) -> float:
+        return math.lgamma(n_d + 1) - math.lgamma(j + 1) - math.lgamma(n_d - j + 1) + log_half
+
+    log_terms = [_log_term(j) for j in range(m + 1)]
+    top = max(log_terms)
+    tail = math.exp(top) * sum(math.exp(t - top) for t in log_terms)
+    return tail, math.exp(log_terms[-1])
+
+
 def exact_two_sided_sign_test(wins_a: int, wins_b: int) -> float:
     """Exact two-sided binomial sign test over non-tied pairwise outcomes."""
     if wins_a < 0 or wins_b < 0:
@@ -272,40 +288,35 @@ def exact_two_sided_sign_test(wins_a: int, wins_b: int) -> float:
     n_d = wins_a + wins_b
     if n_d == 0:
         return 1.0
-    m = min(wins_a, wins_b)
-    log_half = -n_d * math.log(2.0)
-
-    def _log_term(j: int) -> float:
-        return math.lgamma(n_d + 1) - math.lgamma(j + 1) - math.lgamma(n_d - j + 1) + log_half
-
-    log_terms = [_log_term(j) for j in range(m + 1)]
-    top = max(log_terms)
-    tail = math.exp(top) * sum(math.exp(t - top) for t in log_terms)
+    tail, _ = _binomial_half_tail(min(wins_a, wins_b), n_d)
     return round(min(1.0, 2.0 * tail), _DIGITS)
+
+
+def _count_paired_outcomes(a_ok: Sequence[bool], b_ok: Sequence[bool]) -> tuple[int, int, int, int]:
+    n10 = n01 = both_ok = both_bad = 0
+    for a, b in zip(a_ok, b_ok, strict=True):
+        if a and b:
+            both_ok += 1
+        elif a:
+            n10 += 1
+        elif b:
+            n01 += 1
+        else:
+            both_bad += 1
+    return n10, n01, both_ok, both_bad
 
 
 def mcnemar_exact(a_ok: Sequence[bool], b_ok: Sequence[bool]) -> McNemarResult:
     """Exact two-sided McNemar test (+ mid-p) on paired binary outcomes."""
     if len(a_ok) != len(b_ok):
         raise ValueError("paired sequences must have equal length")
-    n10 = sum(1 for a, b in zip(a_ok, b_ok, strict=True) if a and not b)
-    n01 = sum(1 for a, b in zip(a_ok, b_ok, strict=True) if (not a) and b)
-    both_ok = sum(1 for a, b in zip(a_ok, b_ok, strict=True) if a and b)
-    both_bad = sum(1 for a, b in zip(a_ok, b_ok, strict=True) if (not a) and (not b))
+    n10, n01, both_ok, both_bad = _count_paired_outcomes(a_ok, b_ok)
     n_d = n10 + n01
     if n_d == 0:
         return McNemarResult(0, 0, both_ok, both_bad, 1.0, 1.0)
-    m = min(n10, n01)
-    log_half = -n_d * math.log(2.0)
-
-    def _log_term(j: int) -> float:
-        return math.lgamma(n_d + 1) - math.lgamma(j + 1) - math.lgamma(n_d - j + 1) + log_half
-
-    log_terms = [_log_term(j) for j in range(m + 1)]
-    top = max(log_terms)
-    tail = math.exp(top) * sum(math.exp(t - top) for t in log_terms)
+    tail, pmf_m = _binomial_half_tail(min(n10, n01), n_d)
     exact_p = min(1.0, 2.0 * tail)
-    mid_p = 1.0 if n10 == n01 else min(1.0, max(0.0, exact_p - math.exp(_log_term(m))))
+    mid_p = 1.0 if n10 == n01 else min(1.0, max(0.0, exact_p - pmf_m))
     return McNemarResult(n10, n01, both_ok, both_bad, round(exact_p, _DIGITS), round(mid_p, _DIGITS))
 
 
@@ -375,6 +386,41 @@ def compute_auroc(probs: Sequence[float], labels: Sequence[bool]) -> float:
     return (pos_rank_sum - n_pos * (n_pos + 1) / 2.0) / (n_pos * n_neg)
 
 
+def _compute_ece(probs: Sequence[float], y_float: Sequence[float], num_bins: int) -> float:
+    n = len(probs)
+    ece = 0.0
+    for b in range(num_bins):
+        lo, hi = b / num_bins, (b + 1) / num_bins
+        idxs = [i for i, p in enumerate(probs) if (lo <= p < hi or (b == num_bins - 1 and p == 1.0))]
+        if not idxs:
+            continue
+        acc = sum(y_float[i] for i in idxs) / len(idxs)
+        conf = sum(probs[i] for i in idxs) / len(idxs)
+        ece += (len(idxs) / n) * abs(acc - conf)
+    return ece
+
+
+def _operating_point_metrics(
+    probs: Sequence[float],
+    pos: Sequence[float],
+    neg: Sequence[float],
+    *,
+    target_tpr: float,
+    max_fpr: float,
+) -> tuple[float, float, float]:
+    if not pos or not neg:
+        return 0.5, 0.0, 0.0
+    needed = max(1, math.ceil(target_tpr * len(pos)))
+    thresh_95 = pos[max(0, len(pos) - needed)]
+    fpr_95 = sum(1 for p in neg if p >= thresh_95) / len(neg)
+
+    best_recall = 0.0
+    for cand in sorted(set(probs), reverse=True):
+        if sum(1 for p in neg if p >= cand) / len(neg) <= max_fpr:
+            best_recall = max(best_recall, sum(1 for p in pos if p >= cand) / len(pos))
+    return thresh_95, fpr_95, best_recall
+
+
 def evaluate_calibration(
     probs: Sequence[float],
     labels: Sequence[bool],
@@ -389,31 +435,11 @@ def evaluate_calibration(
         raise ValueError("probs and labels must be non-empty and equal length")
     y_float = [1.0 if y else 0.0 for y in labels]
     brier = sum((p - y) ** 2 for p, y in zip(probs, y_float, strict=True)) / n
-    ece = 0.0
-    for b in range(num_bins):
-        lo, hi = b / num_bins, (b + 1) / num_bins
-        idxs = [i for i, p in enumerate(probs) if (lo <= p < hi or (b == num_bins - 1 and p == 1.0))]
-        if not idxs:
-            continue
-        acc = sum(y_float[i] for i in idxs) / len(idxs)
-        conf = sum(probs[i] for i in idxs) / len(idxs)
-        ece += (len(idxs) / n) * abs(acc - conf)
+    ece = _compute_ece(probs, y_float, num_bins)
 
     pos = sorted(p for p, y in zip(probs, labels, strict=True) if y)
     neg = sorted(p for p, y in zip(probs, labels, strict=True) if not y)
-    if pos and neg:
-        needed = max(1, math.ceil(target_tpr * len(pos)))
-        thresh_95 = pos[max(0, len(pos) - needed)]
-        fpr_95 = sum(1 for p in neg if p >= thresh_95) / len(neg)
-
-        # Highest recall achievable while keeping false positive rate <= max_fpr.
-        best_recall = 0.0
-        for cand in sorted(set(probs), reverse=True):
-            cand_fpr = sum(1 for p in neg if p >= cand) / len(neg)
-            if cand_fpr <= max_fpr:
-                best_recall = max(best_recall, sum(1 for p in pos if p >= cand) / len(pos))
-    else:
-        thresh_95, fpr_95, best_recall = 0.5, 0.0, 0.0
+    thresh_95, fpr_95, best_recall = _operating_point_metrics(probs, pos, neg, target_tpr=target_tpr, max_fpr=max_fpr)
 
     n_present = len(pos)
     return CalibrationReport(
@@ -453,6 +479,46 @@ def parse_confidence(
     return (val, "") if math.isfinite(val) and 0.0 <= val <= 1.0 else None
 
 
+def _make_calibration_bin(label: str, pairs: Sequence[tuple[float, float]]) -> CalibrationBin:
+    mean_c = statistics.fmean(p for p, _ in pairs)
+    acc = statistics.fmean(y for _, y in pairs)
+    return CalibrationBin(
+        label=label,
+        count=len(pairs),
+        mean_confidence=round(mean_c, _DIGITS),
+        accuracy=round(acc, _DIGITS),
+        abs_gap=round(abs(acc - mean_c), _DIGITS),
+    )
+
+
+def _build_categorical_bins(
+    parsed: Sequence[tuple[float, str, float]],
+    label_probs: Mapping[str, float],
+) -> tuple[CalibrationBin, ...]:
+    grouped: dict[str, list[tuple[float, float]]] = {}
+    for prob, label, y in parsed:
+        grouped.setdefault(label, []).append((prob, y))
+    ordered = sorted(grouped, key=lambda lbl: (-label_probs.get(lbl, 0.0), lbl))
+    return tuple(_make_calibration_bin(label, grouped[label]) for label in ordered)
+
+
+def _build_numeric_bins(
+    parsed: Sequence[tuple[float, str, float]],
+    n_bins: int,
+) -> tuple[CalibrationBin, ...]:
+    if n_bins < 1:
+        raise ValueError("n_bins must be >= 1")
+    buckets: list[list[tuple[float, float]]] = [[] for _ in range(n_bins)]
+    for prob, _, y in parsed:
+        buckets[min(n_bins - 1, int(prob * n_bins))].append((prob, y))
+    width = 1.0 / n_bins
+    return tuple(
+        _make_calibration_bin(f"[{idx * width:.2f},{(idx + 1) * width:.2f}]", pairs)
+        for idx, pairs in enumerate(buckets)
+        if pairs
+    )
+
+
 def _build_calibration_bins(
     parsed: Sequence[tuple[float, str, float]],
     *,
@@ -460,50 +526,8 @@ def _build_calibration_bins(
     label_probs: Mapping[str, float],
 ) -> tuple[CalibrationBin, ...]:
     if all(label for _, label, _ in parsed):
-        grouped: dict[str, list[tuple[float, float]]] = {}
-        for prob, label, y in parsed:
-            grouped.setdefault(label, []).append((prob, y))
-        ordered = sorted(grouped, key=lambda lbl: (-label_probs.get(lbl, 0.0), lbl))
-        out_bins: list[CalibrationBin] = []
-        for label in ordered:
-            pairs = grouped[label]
-            mean_c = statistics.fmean(p for p, _ in pairs)
-            acc = statistics.fmean(y for _, y in pairs)
-            out_bins.append(
-                CalibrationBin(
-                    label=label,
-                    count=len(pairs),
-                    mean_confidence=round(mean_c, _DIGITS),
-                    accuracy=round(acc, _DIGITS),
-                    abs_gap=round(abs(acc - mean_c), _DIGITS),
-                )
-            )
-        return tuple(out_bins)
-
-    if n_bins < 1:
-        raise ValueError("n_bins must be >= 1")
-    buckets: list[list[tuple[float, float]]] = [[] for _ in range(n_bins)]
-    for prob, _, y in parsed:
-        idx = min(n_bins - 1, int(prob * n_bins))
-        buckets[idx].append((prob, y))
-    width = 1.0 / n_bins
-    bins: list[CalibrationBin] = []
-    for idx, pairs in enumerate(buckets):
-        if not pairs:
-            continue
-        lo, hi = idx * width, (idx + 1) * width
-        mean_c = statistics.fmean(p for p, _ in pairs)
-        acc = statistics.fmean(y for _, y in pairs)
-        bins.append(
-            CalibrationBin(
-                label=f"[{lo:.2f},{hi:.2f}]",
-                count=len(pairs),
-                mean_confidence=round(mean_c, _DIGITS),
-                accuracy=round(acc, _DIGITS),
-                abs_gap=round(abs(acc - mean_c), _DIGITS),
-            )
-        )
-    return tuple(bins)
+        return _build_categorical_bins(parsed, label_probs)
+    return _build_numeric_bins(parsed, n_bins)
 
 
 def summarize_calibration(

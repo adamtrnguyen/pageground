@@ -120,13 +120,6 @@ class ChunkRecord:
 
 
 @dataclass(frozen=True)
-class Citation:
-    document_id: str
-    pdf_page: int
-    quote: str
-
-
-@dataclass(frozen=True)
 class BenchTask:
     task_id: str
     suite: SuiteKind
@@ -299,23 +292,29 @@ def _parse_task_entry(raw: Mapping[str, object], default_meta: Mapping[str, obje
     )
 
 
+def _load_jsonl_tasks(text: str) -> tuple[BenchTask, ...]:
+    rows = [json.loads(line) for line in text.splitlines() if line.strip()]
+    return tuple(_parse_task_entry(row, {}) for row in rows if isinstance(row, Mapping))
+
+
+def _load_json_tasks(raw: object, path: Path) -> tuple[BenchTask, ...]:
+    if isinstance(raw, list):
+        return tuple(_parse_task_entry(row, {}) for row in raw if isinstance(row, Mapping))
+    if isinstance(raw, Mapping):
+        defaults = {
+            key: raw[key] for key in ("status", "human_verified", "target_corpus_manifest_sha256") if key in raw
+        }
+        raw_tasks = raw.get("tasks", [])
+        if isinstance(raw_tasks, list):
+            return tuple(_parse_task_entry(row, defaults) for row in raw_tasks if isinstance(row, Mapping))
+    raise ValueError(f"unsupported task manifest structure in {path}")
+
+
 def load_tasks_file(path: Path) -> tuple[BenchTask, ...]:
     """Load `BenchTask` rows from a JSON manifest (`{"tasks": [...]}` or `[...]`) or JSONL file."""
     text = path.read_text(encoding="utf-8").strip()
     if not text:
         return ()
     if path.suffix.lower() == ".jsonl":
-        rows = [json.loads(line) for line in text.splitlines() if line.strip()]
-        return tuple(_parse_task_entry(row, {}) for row in rows if isinstance(row, Mapping))
-    raw = json.loads(text)
-    if isinstance(raw, list):
-        return tuple(_parse_task_entry(row, {}) for row in raw if isinstance(row, Mapping))
-    if isinstance(raw, Mapping):
-        defaults: dict[str, object] = {}
-        for key in ("status", "human_verified", "target_corpus_manifest_sha256"):
-            if key in raw:
-                defaults[key] = raw[key]
-        raw_tasks = raw.get("tasks", [])
-        if isinstance(raw_tasks, list):
-            return tuple(_parse_task_entry(row, defaults) for row in raw_tasks if isinstance(row, Mapping))
-    raise ValueError(f"unsupported task manifest structure in {path}")
+        return _load_jsonl_tasks(text)
+    return _load_json_tasks(json.loads(text), path)

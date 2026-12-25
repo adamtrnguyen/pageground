@@ -136,6 +136,34 @@ def _build_oracle_reply(
     return json.dumps({"issues": [{"issue": str(expected.get("issue", "")), "positions": positions}]})
 
 
+def _match_forbidden_patterns(
+    patterns: tuple[str, ...],
+    all_pages: tuple[tuple[str, int, str], ...],
+) -> tuple[int, list[str]]:
+    if not patterns:
+        return 0, ["missing negative_verification.forbidden_patterns"]
+    matched = 0
+    errors: list[str] = []
+    for pat in patterns:
+        rx = re.compile(pat, re.IGNORECASE)
+        for doc_id, pg, txt in all_pages:
+            if rx.search(txt):
+                matched += 1
+                if matched <= 3:
+                    errors.append(f"pattern {pat!r} matched ({doc_id}, p.{pg})")
+    return matched, errors
+
+
+def _top_lexical_distractor(index: ParquetChunkIndex | None, prompt: str, corpus: str) -> str:
+    if index is None:
+        return ""
+    hits = index.search_lexical(prompt, corpus=corpus, k=1)
+    if not hits:
+        return ""
+    h = hits[0]
+    return f"{h.document_id} p.{h.pdf_page} (bm25={h.score:.2f})"
+
+
 def _audit_negative_hole(
     row: Mapping[str, object],
     all_pages: tuple[tuple[str, int, str], ...],
@@ -146,23 +174,8 @@ def _audit_negative_hole(
     nv = raw_nv if isinstance(raw_nv, Mapping) else {}
     raw_pats = nv.get("forbidden_patterns")
     patterns = tuple(str(p) for p in raw_pats) if isinstance(raw_pats, list) else ()
-    item_errors: list[str] = []
-    if not patterns:
-        item_errors.append("missing negative_verification.forbidden_patterns")
-    matched = 0
-    for pat in patterns:
-        rx = re.compile(pat, re.IGNORECASE)
-        for doc_id, pg, txt in all_pages:
-            if rx.search(txt):
-                matched += 1
-                if matched <= 3:
-                    item_errors.append(f"pattern {pat!r} matched ({doc_id}, p.{pg})")
-    top_distractor = ""
-    if index is not None:
-        hits = index.search_lexical(str(row.get("prompt", "")), corpus=corpus, k=1)
-        if hits:
-            h = hits[0]
-            top_distractor = f"{h.document_id} p.{h.pdf_page} (bm25={h.score:.2f})"
+    matched, item_errors = _match_forbidden_patterns(patterns, all_pages)
+    top_distractor = _top_lexical_distractor(index, str(row.get("prompt", "")), corpus)
     return matched, patterns, top_distractor, item_errors
 
 
@@ -198,6 +211,72 @@ def _audit_positive_citations(
     return ok_count, len(refs), item_errors
 
 
+def _audit_scaffold_row(
+    row: Mapping[str, object],
+    *,
+    top_status: str,
+    top_verified: bool,
+    page_map: Mapping[tuple[str, int], str],
+    all_pages: tuple[tuple[str, int, str], ...],
+    index: ParquetChunkIndex | None,
+) -> tuple[BenchTask, ScaffoldItemAudit, bool]:
+    tid = str(row["task_id"])
+    suite = parse_suite(row.get("suite"))
+    split = parse_split(row.get("split"))
+    corpus = str(row.get("corpus", "docs"))
+    status = str(row.get("status", top_status))
+    h_verified = bool(row.get("human_verified", top_verified))
+    prompt = str(row.get("prompt", ""))
+    raw_expected = row.get("expected")
+    expected: dict[str, object] = dict(raw_expected) if isinstance(raw_expected, Mapping) else {}
+    absent = suite == "abstention" and bool(expected.get("absent", False))
+    bt = BenchTask(task_id=tid, suite=suite, split=split, prompt=prompt, expected=expected)
+
+    raw_refs = row.get("reference_citations")
+    refs = [dict(c) for c in raw_refs if isinstance(c, Mapping)] if isinstance(raw_refs, list) else []
+
+    neg_hits = 0
+    neg_pats: tuple[str, ...] = ()
+    distractor = ""
+    q_ok = q_tot = 0
+    hole_ok = False
+    item_errors: list[str] = []
+
+    if absent:
+        neg_hits, neg_pats, distractor, neg_errs = _audit_negative_hole(row, all_pages, index, corpus)
+        item_errors.extend(neg_errs)
+        hole_ok = neg_hits == 0 and not neg_errs
+    else:
+        q_ok, q_tot, pos_errs = _audit_positive_citations(suite, expected, refs, page_map)
+        item_errors.extend(pos_errs)
+
+    oracle_reply = _build_oracle_reply(suite, expected, refs, absent=absent)
+    graded = score_task(bt, oracle_reply, lambda did, pg: page_map.get((did, pg), ""))
+    oracle_passed = graded.passed and graded.channels.provenance_score == 1.0
+    if not oracle_passed:
+        item_errors.append(f"oracle score_task failed: {graded.explanation}")
+
+    audit = ScaffoldItemAudit(
+        task_id=tid,
+        suite=suite,
+        split=split,
+        corpus=corpus,
+        status=status,
+        human_verified=h_verified,
+        absent=absent,
+        prompt=prompt,
+        quotes_verified=q_ok,
+        quotes_total=q_tot,
+        oracle_passed=oracle_passed,
+        negative_page_hits=neg_hits,
+        reference_citations=tuple(refs),
+        negative_patterns=neg_pats,
+        top_distractor=distractor,
+        errors=tuple(item_errors),
+    )
+    return bt, audit, hole_ok
+
+
 def verify_scaffold(
     scaffold_path: Path,
     corpus_dir: Path,
@@ -222,88 +301,23 @@ def verify_scaffold(
     audits: list[ScaffoldItemAudit] = []
     all_errors: list[str] = []
     bench_tasks: list[BenchTask] = []
-    suite_counts: Counter[str] = Counter()
-    split_counts: Counter[str] = Counter()
-    corpus_counts: Counter[str] = Counter()
-    total_quotes = 0
-    verified_quotes = 0
-    oracle_ok = 0
-    holes_total = 0
-    holes_ok = 0
-
-    def _lookup(did: str, pg: int) -> str:
-        return page_map.get((did, pg), "")
+    holes_total = holes_ok = 0
 
     for row in raw_tasks:
-        tid = str(row["task_id"])
-        suite = parse_suite(row.get("suite"))
-        split = parse_split(row.get("split"))
-        corpus = str(row.get("corpus", "docs"))
-        status = str(row.get("status", top_status))
-        h_verified = bool(row.get("human_verified", top_verified))
-        prompt = str(row.get("prompt", ""))
-        raw_expected = row.get("expected")
-        expected: dict[str, object] = dict(raw_expected) if isinstance(raw_expected, Mapping) else {}
-        absent = suite == "abstention" and bool(expected.get("absent", False))
-
-        suite_counts[suite] += 1
-        split_counts[split] += 1
-        corpus_counts[corpus] += 1
-
-        bt = BenchTask(task_id=tid, suite=suite, split=split, prompt=prompt, expected=expected)
-        bench_tasks.append(bt)
-
-        raw_refs = row.get("reference_citations")
-        refs = [dict(c) for c in raw_refs if isinstance(c, Mapping)] if isinstance(raw_refs, list) else []
-
-        item_errors: list[str] = []
-        neg_hits = 0
-        neg_pats: tuple[str, ...] = ()
-        distractor = ""
-        q_ok = 0
-        q_tot = 0
-
-        if absent:
-            holes_total += 1
-            neg_hits, neg_pats, distractor, neg_errs = _audit_negative_hole(row, all_pages, index, corpus)
-            item_errors.extend(neg_errs)
-            if neg_hits == 0 and not neg_errs:
-                holes_ok += 1
-        else:
-            q_ok, q_tot, pos_errs = _audit_positive_citations(suite, expected, refs, page_map)
-            total_quotes += q_tot
-            verified_quotes += q_ok
-            item_errors.extend(pos_errs)
-
-        oracle_reply = _build_oracle_reply(suite, expected, refs, absent=absent)
-        graded = score_task(bt, oracle_reply, _lookup)
-        if graded.passed and graded.channels.provenance_score == 1.0:
-            oracle_ok += 1
-        else:
-            item_errors.append(f"oracle score_task failed: {graded.explanation}")
-
-        all_errors.extend(f"{tid}: {err}" for err in item_errors)
-
-        audits.append(
-            ScaffoldItemAudit(
-                task_id=tid,
-                suite=suite,
-                split=split,
-                corpus=corpus,
-                status=status,
-                human_verified=h_verified,
-                absent=absent,
-                prompt=prompt,
-                quotes_verified=q_ok,
-                quotes_total=q_tot,
-                oracle_passed=graded.passed and graded.channels.provenance_score == 1.0,
-                negative_page_hits=neg_hits,
-                reference_citations=tuple(refs),
-                negative_patterns=neg_pats,
-                top_distractor=distractor,
-                errors=tuple(item_errors),
-            )
+        bt, audit, hole_ok = _audit_scaffold_row(
+            row,
+            top_status=top_status,
+            top_verified=top_verified,
+            page_map=page_map,
+            all_pages=all_pages,
+            index=index,
         )
+        bench_tasks.append(bt)
+        audits.append(audit)
+        if audit.absent:
+            holes_total += 1
+            holes_ok += int(hole_ok)
+        all_errors.extend(f"{audit.task_id}: {err}" for err in audit.errors)
 
     decontam = build_decontam_manifest(bench_tasks)
     dev_prompts = [t.prompt for t in bench_tasks if t.split == "dev"]
@@ -318,12 +332,12 @@ def verify_scaffold(
         status=top_status,
         human_verified=top_verified,
         total_tasks=len(audits),
-        by_suite=dict(sorted(suite_counts.items())),
-        by_split=dict(sorted(split_counts.items())),
-        by_corpus=dict(sorted(corpus_counts.items())),
-        quotes_verified=verified_quotes,
-        quotes_total=total_quotes,
-        oracle_passed=oracle_ok,
+        by_suite=dict(sorted(Counter(a.suite for a in audits).items())),
+        by_split=dict(sorted(Counter(a.split for a in audits).items())),
+        by_corpus=dict(sorted(Counter(a.corpus for a in audits).items())),
+        quotes_verified=sum(a.quotes_verified for a in audits),
+        quotes_total=sum(a.quotes_total for a in audits),
+        oracle_passed=sum(1 for a in audits if a.oracle_passed),
         negative_holes_verified=holes_ok,
         negative_holes_total=holes_total,
         holdout_decontam_sha256=decontam.manifest_sha256,
@@ -377,10 +391,33 @@ def _render_audit_item_lines(it: ScaffoldItemAudit, corpus_page_count: int) -> l
     return out
 
 
+def _render_suite_counts_table(
+    items_by_suite: Mapping[str, list[ScaffoldItemAudit]],
+    suites: tuple[str, ...],
+) -> list[str]:
+    lines = [
+        "### Counts by Suite",
+        "",
+        "| Suite | Total | `dev` | `holdout` | Notes |",
+        "|---|---:|---:|---:|---|",
+    ]
+    for suite in suites:
+        s_items = items_by_suite.get(suite, [])
+        n_dev = sum(1 for it in s_items if it.split == "dev")
+        n_hold = sum(1 for it in s_items if it.split == "holdout")
+        lines.append(f"| `{suite}` | {len(s_items)} | {n_dev} | {n_hold} | {_suite_summary_note(suite, s_items)} |")
+    return lines
+
+
 def render_suite_review_markdown(report: ScaffoldVerificationReport) -> str:
     """Render a human-auditable Markdown review sheet for all scaffolded items."""
     q_pct = (100.0 * report.quotes_verified / report.quotes_total) if report.quotes_total else 100.0
     o_pct = (100.0 * report.oracle_passed / report.total_tasks) if report.total_tasks else 0.0
+    suites = ("abstention", "coverage", "factcheck", "section", "syntopical")
+    items_by_suite: dict[str, list[ScaffoldItemAudit]] = {suite: [] for suite in suites}
+    for it in report.items:
+        items_by_suite.setdefault(it.suite, []).append(it)
+
     lines: list[str] = [
         "# PageGround Open-Corpus Benchmark Scaffold — Human Audit Sheet",
         "",
@@ -403,20 +440,10 @@ def render_suite_review_markdown(report: ScaffoldVerificationReport) -> str:
         f"{report.negative_holes_verified}/{report.negative_holes_total} |",
         f"| Holdout Decontamination SHA-256 | `{report.holdout_decontam_sha256[:16]}` (0 dev/holdout leaks) |",
         "",
-        "### Counts by Suite",
-        "",
-        "| Suite | Total | `dev` | `holdout` | Notes |",
-        "|---|---:|---:|---:|---|",
+        *_render_suite_counts_table(items_by_suite, suites),
     ]
-    suites = ("abstention", "coverage", "factcheck", "section", "syntopical")
     for suite in suites:
-        s_items = [it for it in report.items if it.suite == suite]
-        n_dev = sum(1 for it in s_items if it.split == "dev")
-        n_hold = sum(1 for it in s_items if it.split == "holdout")
-        lines.append(f"| `{suite}` | {len(s_items)} | {n_dev} | {n_hold} | {_suite_summary_note(suite, s_items)} |")
-
-    for suite in suites:
-        s_items = [it for it in report.items if it.suite == suite]
+        s_items = items_by_suite[suite]
         lines.extend(["", f"## Suite: `{suite}` ({len(s_items)} items)", ""])
         for it in s_items:
             lines.extend(_render_audit_item_lines(it, report.corpus_page_count))

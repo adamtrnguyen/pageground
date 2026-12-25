@@ -109,54 +109,19 @@ def chunk_page(
     return chunks
 
 
-def _collect_corpus_tables(
-    sources: Sequence[CorpusSource],
-    *,
-    chunk_chars: int = 1000,
-    overlap_chars: int = 150,
-) -> tuple[dict[str, list[dict[str, object]]], dict[str, int], list[str]]:
-    docs: list[dict[str, object]] = []
-    pages: list[dict[str, object]] = []
-    sections: list[dict[str, object]] = []
-    chunks: list[dict[str, object]] = []
-    license_counts: Counter[str] = Counter()
-    source_names = [src.source_name for src in sources]
+def _page_anchor_for(doc: DocumentRecord, pg: PageRecord) -> str | None:
+    if doc.corpus == "docs" and pg.printed_page and pg.printed_page.startswith("#"):
+        return pg.printed_page[1:]
+    return None
 
-    for src in sources:
-        for doc, doc_pages, doc_sections in src.iter_documents():
-            spdx = validate_open_license(doc.license, document_id=doc.document_id)
-            license_counts[spdx] += 1
-            docs.append(asdict(doc))
-            for pg in doc_pages:
-                pages.append(asdict(pg))
-                pg_anchor = (
-                    pg.printed_page[1:]
-                    if doc.corpus == "docs" and pg.printed_page and pg.printed_page.startswith("#")
-                    else None
-                )
-                chunks.extend(
-                    asdict(ch)
-                    for ch in chunk_page(
-                        pg,
-                        corpus=doc.corpus,
-                        chunk_chars=chunk_chars,
-                        overlap_chars=overlap_chars,
-                        anchor=pg_anchor,
-                    )
-                )
-            sections.extend(asdict(sec) for sec in doc_sections)
 
-    docs.sort(key=lambda r: str(r["document_id"]))
-    pages.sort(key=lambda r: (str(r["document_id"]), int(str(r["pdf_page"]))))
-    sections.sort(
-        key=lambda r: (
-            str(r["document_id"]),
-            str(r["anchor"]),
-            int(str(r["level"])),
-            str(r["heading"]),
-        )
+def _sort_corpus_tables(tables: dict[str, list[dict[str, object]]]) -> None:
+    tables["documents"].sort(key=lambda r: str(r["document_id"]))
+    tables["pages"].sort(key=lambda r: (str(r["document_id"]), int(str(r["pdf_page"]))))
+    tables["sections"].sort(
+        key=lambda r: (str(r["document_id"]), str(r["anchor"]), int(str(r["level"])), str(r["heading"]))
     )
-    chunks.sort(
+    tables["chunks"].sort(
         key=lambda r: (
             str(r["document_id"]),
             int(str(r["pdf_page"])) if r["pdf_page"] is not None else 0,
@@ -164,14 +129,65 @@ def _collect_corpus_tables(
             str(r["chunk_id"]),
         )
     )
-    ordered_sources = sorted(dict.fromkeys(source_names))
 
-    tables = {
-        "documents": docs,
-        "pages": pages,
-        "sections": sections,
-        "chunks": chunks,
+
+def _append_document_rows(
+    doc: DocumentRecord,
+    doc_pages: Sequence[PageRecord],
+    doc_sections: Sequence[SectionRecord],
+    tables: dict[str, list[dict[str, object]]],
+    *,
+    chunk_chars: int,
+    overlap_chars: int,
+) -> str:
+    spdx = validate_open_license(doc.license, document_id=doc.document_id)
+    tables["documents"].append(asdict(doc))
+    for pg in doc_pages:
+        tables["pages"].append(asdict(pg))
+        pg_anchor = _page_anchor_for(doc, pg)
+        tables["chunks"].extend(
+            asdict(ch)
+            for ch in chunk_page(
+                pg,
+                corpus=doc.corpus,
+                chunk_chars=chunk_chars,
+                overlap_chars=overlap_chars,
+                anchor=pg_anchor,
+            )
+        )
+    tables["sections"].extend(asdict(sec) for sec in doc_sections)
+    return spdx
+
+
+def _collect_corpus_tables(
+    sources: Sequence[CorpusSource],
+    *,
+    chunk_chars: int = 1000,
+    overlap_chars: int = 150,
+) -> tuple[dict[str, list[dict[str, object]]], dict[str, int], list[str]]:
+    tables: dict[str, list[dict[str, object]]] = {
+        "documents": [],
+        "pages": [],
+        "sections": [],
+        "chunks": [],
     }
+    license_counts: Counter[str] = Counter()
+    source_names = [src.source_name for src in sources]
+
+    for src in sources:
+        for doc, doc_pages, doc_sections in src.iter_documents():
+            spdx = _append_document_rows(
+                doc,
+                doc_pages,
+                doc_sections,
+                tables,
+                chunk_chars=chunk_chars,
+                overlap_chars=overlap_chars,
+            )
+            license_counts[spdx] += 1
+
+    _sort_corpus_tables(tables)
+    ordered_sources = sorted(dict.fromkeys(source_names))
     return tables, dict(sorted(license_counts.items())), ordered_sources
 
 
@@ -331,9 +347,6 @@ class BuiltCorpus:
     def documents_by_id(self) -> dict[str, DocumentRecord]:
         return {d.document_id: d for d in self.documents}
 
-    def sections_for(self, document_id: str) -> tuple[SectionRecord, ...]:
-        return tuple(s for s in self.sections if s.document_id == document_id)
-
     def to_bundle(self, tasks: Sequence[BenchTask] = ()) -> CorpusBundle:
         return CorpusBundle(documents=self.documents, pages=self.pages, tasks=tuple(tasks))
 
@@ -437,37 +450,26 @@ def load_corpus_bundle(
     return bundle
 
 
-def build_lancedb_index(
-    parquet_dir: Path,
-    db_path: Path,
-    *,
-    lancedb_module: Any | None = None,
-) -> dict[str, object]:
-    """Build a frozen LanceDB snapshot (`documents`, `pages`, `toc`, `chunks` + FTS) from Parquet tables."""
+def _load_lancedb_module(lancedb_module: Any | None) -> Any:
+    if lancedb_module is not None:
+        return lancedb_module
     try:
-        import pyarrow.parquet as pq
-    except ImportError as exc:  # pragma: no cover - installed in parquet/ingest/dev extras
-        raise ImportError("Install `pageground-core[parquet]` or `pageground-core[ingest]` to read Parquet.") from exc
+        return importlib.import_module("lancedb")
+    except ImportError as exc:
+        raise ImportError("LanceDB is not installed. Run `uv sync --extra lancedb` (or omit `--build-index`).") from exc
 
-    lancedb = lancedb_module
-    if lancedb is None:
-        try:
-            lancedb = importlib.import_module("lancedb")
-        except ImportError as exc:
-            raise ImportError(
-                "LanceDB is not installed. Run `uv sync --extra lancedb` (or omit `--build-index`)."
-            ) from exc
 
-    docs_rows = pq.read_table(parquet_dir / "documents.parquet").to_pylist()
-    pages_rows = pq.read_table(parquet_dir / "pages.parquet").to_pylist()
-    sections_rows = pq.read_table(parquet_dir / "sections.parquet").to_pylist()
-    chunks_rows = pq.read_table(parquet_dir / "chunks.parquet").to_pylist()
-
+def _enrich_lancedb_rows(
+    docs_rows: Sequence[Mapping[str, Any]],
+    pages_rows: Sequence[Mapping[str, Any]],
+    sections_rows: Sequence[Mapping[str, Any]],
+    chunks_rows: Sequence[Mapping[str, Any]],
+) -> tuple[list[dict[str, object]], list[dict[str, object]], list[dict[str, object]]]:
     titles_by_doc = {str(row["document_id"]): str(row["title"]) for row in docs_rows}
     corpus_by_doc = {str(row["document_id"]): str(row["corpus"]) for row in docs_rows}
     printed_by_page = {(str(row["document_id"]), int(row["pdf_page"])): row.get("printed_page") for row in pages_rows}
 
-    enriched_pages = [
+    enriched_pages: list[dict[str, object]] = [
         {
             "document_id": str(row["document_id"]),
             "corpus": corpus_by_doc.get(str(row["document_id"]), "docs"),
@@ -478,7 +480,7 @@ def build_lancedb_index(
         }
         for row in pages_rows
     ]
-    toc_rows = [
+    toc_rows: list[dict[str, object]] = [
         {
             "document_id": str(row["document_id"]),
             "title": str(row["heading"]),
@@ -488,7 +490,7 @@ def build_lancedb_index(
         }
         for idx, row in enumerate(sections_rows, start=1)
     ]
-    enriched_chunks = [
+    enriched_chunks: list[dict[str, object]] = [
         {
             "chunk_id": str(row["chunk_id"]),
             "document_id": str(row["document_id"]),
@@ -505,6 +507,27 @@ def build_lancedb_index(
         }
         for row in chunks_rows
     ]
+    return enriched_pages, toc_rows, enriched_chunks
+
+
+def build_lancedb_index(
+    parquet_dir: Path,
+    db_path: Path,
+    *,
+    lancedb_module: Any | None = None,
+) -> dict[str, object]:
+    """Build a frozen LanceDB snapshot (`documents`, `pages`, `toc`, `chunks` + FTS) from Parquet tables."""
+    try:
+        import pyarrow.parquet as pq
+    except ImportError as exc:  # pragma: no cover - installed in parquet/ingest/dev extras
+        raise ImportError("Install `pageground-core[parquet]` or `pageground-core[ingest]` to read Parquet.") from exc
+
+    lancedb = _load_lancedb_module(lancedb_module)
+    docs_rows = pq.read_table(parquet_dir / "documents.parquet").to_pylist()
+    pages_rows = pq.read_table(parquet_dir / "pages.parquet").to_pylist()
+    sections_rows = pq.read_table(parquet_dir / "sections.parquet").to_pylist()
+    chunks_rows = pq.read_table(parquet_dir / "chunks.parquet").to_pylist()
+    enriched_pages, toc_rows, enriched_chunks = _enrich_lancedb_rows(docs_rows, pages_rows, sections_rows, chunks_rows)
 
     db_path.parent.mkdir(parents=True, exist_ok=True)
     db = lancedb.connect(str(db_path))
@@ -533,24 +556,32 @@ def build_lancedb_index(
     }
 
 
+def _verify_parquet_document_licenses(corpus_dir: Path) -> None:
+    docs_pq = corpus_dir / "documents.parquet"
+    if not docs_pq.is_file():
+        raise FileNotFoundError(f"missing documents table: {docs_pq}")
+    import pyarrow.parquet as pq
+
+    for row in pq.read_table(docs_pq).to_pylist():
+        validate_open_license(str(row.get("license") or ""), document_id=str(row.get("document_id") or ""))
+
+
+def _verify_jsonl_document_licenses(corpus_dir: Path) -> None:
+    docs_jsonl = corpus_dir / "documents.jsonl"
+    if not docs_jsonl.is_file():
+        raise FileNotFoundError(f"missing documents table: {docs_jsonl}")
+    for line in docs_jsonl.read_text(encoding="utf-8").splitlines():
+        if not line.strip():
+            continue
+        row = json.loads(line)
+        validate_open_license(str(row.get("license") or ""), document_id=str(row.get("document_id") or ""))
+
+
 def _verify_document_table_licenses(corpus_dir: Path, fmt: str) -> None:
     if fmt == "parquet":
-        docs_pq = corpus_dir / "documents.parquet"
-        if not docs_pq.is_file():
-            raise FileNotFoundError(f"missing documents table: {docs_pq}")
-        import pyarrow.parquet as pq
-
-        for row in pq.read_table(docs_pq).to_pylist():
-            validate_open_license(str(row.get("license") or ""), document_id=str(row.get("document_id") or ""))
+        _verify_parquet_document_licenses(corpus_dir)
     elif fmt == "jsonl":
-        docs_jsonl = corpus_dir / "documents.jsonl"
-        if not docs_jsonl.is_file():
-            raise FileNotFoundError(f"missing documents table: {docs_jsonl}")
-        for line in docs_jsonl.read_text(encoding="utf-8").splitlines():
-            if not line.strip():
-                continue
-            row = json.loads(line)
-            validate_open_license(str(row.get("license") or ""), document_id=str(row.get("document_id") or ""))
+        _verify_jsonl_document_licenses(corpus_dir)
 
 
 def _resolve_manifest_path(path: Path) -> tuple[Path, Path]:

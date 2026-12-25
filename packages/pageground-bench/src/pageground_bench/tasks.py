@@ -59,7 +59,9 @@ def _build_scorer(bundle: CorpusBundle) -> Scorer:
             del target
             meta = state.metadata or {}
             expected_raw = meta.get("expected")
-            expected: Mapping[str, object] = expected_raw if isinstance(expected_raw, Mapping) else {}
+            expected: dict[str, object] = (
+                {str(k): v for k, v in expected_raw.items()} if isinstance(expected_raw, Mapping) else {}
+            )
             bt = BenchTask(
                 task_id=str(state.sample_id),
                 suite=parse_suite(meta.get("suite")),

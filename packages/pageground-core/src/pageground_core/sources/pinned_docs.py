@@ -98,10 +98,7 @@ def _slugify(text: str) -> str:
     return slug or "section"
 
 
-def _extract_heading_anchor(heading: Any) -> str | None:
-    own_id = heading.get("id")
-    if own_id:
-        return str(own_id).strip()
+def _anchor_from_links(heading: Any) -> str | None:
     for link in heading.find_all("a"):
         href = str(link.get("href") or "").strip()
         if href.startswith("#") and len(href) > 1:
@@ -109,17 +106,31 @@ def _extract_heading_anchor(heading: Any) -> str | None:
         link_id = link.get("id") or link.get("name")
         if link_id:
             return str(link_id).strip()
+    return None
+
+
+def _anchor_from_surroundings(heading: Any) -> str | None:
     parent = heading.parent
-    if parent is not None and parent.name in {"section", "div"} and parent.get("id"):
-        first_heading = parent.find(_HEADING_TAGS)
-        if first_heading is heading:
-            return str(parent["id"]).strip()
+    if (
+        parent is not None
+        and parent.name in {"section", "div"}
+        and parent.get("id")
+        and parent.find(_HEADING_TAGS) is heading
+    ):
+        return str(parent["id"]).strip()
     prev = heading.find_previous_sibling()
     if prev is not None and prev.name == "a":
         prev_id = prev.get("id") or prev.get("name")
         if prev_id:
             return str(prev_id).strip()
     return None
+
+
+def _extract_heading_anchor(heading: Any) -> str | None:
+    own_id = heading.get("id")
+    if own_id:
+        return str(own_id).strip()
+    return _anchor_from_links(heading) or _anchor_from_surroundings(heading)
 
 
 def _clean_heading_text(heading: Any) -> str:
@@ -143,30 +154,23 @@ def _dedupe_anchor(raw_anchor: str, seen: dict[str, int]) -> str:
     return raw_anchor if count == 1 else f"{raw_anchor}-{count}"
 
 
-def _extract_section_blocks(root: Any) -> list[tuple[str, str, int, str]]:
-    """Walk DOM headings in order and collect body text belonging to each heading."""
-    headings = list(root.find_all(_HEADING_TAGS))
-    if not headings:
-        return []
-
+def _collect_heading_metadata(headings: Sequence[Any]) -> list[tuple[str, str, int]]:
     seen_anchors: dict[str, int] = {}
-    blocks: list[tuple[str, str, int, str]] = []
-
-    # Collect text snippets belonging to each heading by tracking the active heading as we stream text nodes.
-    from bs4 import NavigableString
-
-    active_idx = -1
-    buffers: list[list[str]] = [[] for _ in headings]
     heading_meta: list[tuple[str, str, int]] = []
-    heading_index = {id(h): idx for idx, h in enumerate(headings)}
-
     for h in headings:
         title = _clean_heading_text(h)
         raw_anchor = _extract_heading_anchor(h) or _slugify(title)
         anchor = _dedupe_anchor(raw_anchor, seen_anchors)
         level = int(str(h.name)[1])
         heading_meta.append((anchor, title or anchor, level))
+    return heading_meta
 
+
+def _collect_body_buffers(root: Any, heading_index: dict[int, int], count: int) -> list[list[str]]:
+    from bs4 import NavigableString
+
+    active_idx = -1
+    buffers: list[list[str]] = [[] for _ in range(count)]
     for node in root.descendants:
         node_id = id(node)
         if node_id in heading_index:
@@ -179,11 +183,21 @@ def _extract_section_blocks(root: Any) -> list[tuple[str, str, int, str]]:
         piece = " ".join(str(node).split())
         if piece:
             buffers[active_idx].append(piece)
+    return buffers
 
-    for (anchor, title, level), pieces in zip(heading_meta, buffers, strict=True):
-        body = " ".join(pieces).strip()
-        blocks.append((anchor, title, level, body))
-    return blocks
+
+def _extract_section_blocks(root: Any) -> list[tuple[str, str, int, str]]:
+    """Walk DOM headings in order and collect body text belonging to each heading."""
+    headings = list(root.find_all(_HEADING_TAGS))
+    if not headings:
+        return []
+    heading_meta = _collect_heading_metadata(headings)
+    heading_index = {id(h): idx for idx, h in enumerate(headings)}
+    buffers = _collect_body_buffers(root, heading_index, len(headings))
+    return [
+        (anchor, title, level, " ".join(pieces).strip())
+        for (anchor, title, level), pieces in zip(heading_meta, buffers, strict=True)
+    ]
 
 
 def parse_html_sections(html: str, *, document_id: str, fallback_title: str = "") -> ParsedHtmlDoc:

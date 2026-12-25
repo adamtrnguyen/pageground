@@ -9,16 +9,14 @@ from collections import Counter
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 
-from pageground_core.corpus import BuiltCorpus
-from pageground_core.provenance import tokenize_words
-from pageground_core.schema import CorpusBundle, DocumentRecord, PageRecord
-from pageground_serve.abstention import (
+from pageground_core.abstention import (
     AbstentionEnvelope,
     MondrianAbstentionGate,
     extract_qpp_features,
 )
-from pageground_serve.config import FusionParams
-from pageground_serve.fusion import convex_rank_score_fusion
+from pageground_core.provenance import tokenize_words
+from pageground_core.retrieval import FusedCandidate, FusionParams, convex_rank_score_fusion
+from pageground_core.schema import CorpusBundle, DocumentRecord, PageRecord
 from pageground_serve.highlighter import best_sentence_lexical
 
 
@@ -225,16 +223,23 @@ class InMemoryCorpusStore(CorpusStore):
         self._k1 = k1
         self._b = b
         self._docs: dict[str, DocumentRecord] = {d.document_id: d for d in documents}
-        self._pages: dict[tuple[str, int], PageContent] = {}
-        self._chunks: list[_StoredChunk] = []
+        self._pages, raw_records = self._build_pages_and_records(corpus, pages)
+        computed_vecs = self._resolve_vectors(raw_records, vectors_by_chunk, embedder)
         self._df: Counter[str] = Counter()
+        self._chunks = self._index_records(raw_records, computed_vecs)
+        self._avgdl = (sum(c.length for c in self._chunks) / len(self._chunks)) if self._chunks else 1.0
 
+    def _build_pages_and_records(
+        self,
+        corpus: str,
+        pages: Sequence[PageRecord],
+    ) -> tuple[dict[tuple[str, int], PageContent], list[PassageRecord]]:
+        page_map: dict[tuple[str, int], PageContent] = {}
         raw_records: list[PassageRecord] = []
         for page in pages:
             doc = self._docs.get(page.document_id)
             title = doc.title if doc is not None else page.document_id
-            chunk_id = f"{page.document_id}:p{page.pdf_page}"
-            self._pages[(page.document_id, page.pdf_page)] = PageContent(
+            page_map[(page.document_id, page.pdf_page)] = PageContent(
                 document_id=page.document_id,
                 corpus=corpus,
                 title=title,
@@ -244,7 +249,7 @@ class InMemoryCorpusStore(CorpusStore):
             )
             raw_records.append(
                 PassageRecord(
-                    chunk_id=chunk_id,
+                    chunk_id=f"{page.document_id}:p{page.pdf_page}",
                     document_id=page.document_id,
                     title=title,
                     corpus=corpus,
@@ -254,22 +259,33 @@ class InMemoryCorpusStore(CorpusStore):
                     score=0.0,
                 )
             )
+        return page_map, raw_records
 
-        computed_vecs: dict[str, tuple[float, ...]] = {}
+    @staticmethod
+    def _resolve_vectors(
+        raw_records: Sequence[PassageRecord],
+        vectors_by_chunk: Mapping[str, Sequence[float]] | None,
+        embedder: Embedder | None,
+    ) -> dict[str, tuple[float, ...]]:
         if vectors_by_chunk is not None:
-            computed_vecs = {cid: tuple(float(x) for x in vec) for cid, vec in vectors_by_chunk.items()}
-        elif embedder is not None and raw_records:
+            return {cid: tuple(float(x) for x in vec) for cid, vec in vectors_by_chunk.items()}
+        if embedder is not None and raw_records:
             vecs = embedder.encode([r.text for r in raw_records], is_query=False)
-            computed_vecs = {
-                rec.chunk_id: tuple(float(x) for x in vec) for rec, vec in zip(raw_records, vecs, strict=True)
-            }
+            return {rec.chunk_id: tuple(float(x) for x in vec) for rec, vec in zip(raw_records, vecs, strict=True)}
+        return {}
 
+    def _index_records(
+        self,
+        raw_records: Sequence[PassageRecord],
+        computed_vecs: Mapping[str, tuple[float, ...]],
+    ) -> list[_StoredChunk]:
+        chunks: list[_StoredChunk] = []
         for rec in raw_records:
             tokens = tokenize_words(f"{rec.title} {rec.text}")
             tf = Counter(tokens)
             for tok in tf:
                 self._df[tok] += 1
-            self._chunks.append(
+            chunks.append(
                 _StoredChunk(
                     record=rec,
                     vector=computed_vecs.get(rec.chunk_id, ()),
@@ -277,7 +293,7 @@ class InMemoryCorpusStore(CorpusStore):
                     length=len(tokens),
                 )
             )
-        self._avgdl = (sum(c.length for c in self._chunks) / len(self._chunks)) if self._chunks else 1.0
+        return chunks
 
     @classmethod
     def from_bundle(
@@ -288,16 +304,6 @@ class InMemoryCorpusStore(CorpusStore):
         embedder: Embedder | None = None,
     ) -> InMemoryCorpusStore:
         return cls(corpus, bundle.documents, bundle.pages, embedder=embedder)
-
-    @classmethod
-    def from_parquet_corpus(
-        cls,
-        built: BuiltCorpus,
-        *,
-        corpus: str = "default",
-        embedder: Embedder | None = None,
-    ) -> InMemoryCorpusStore:
-        return cls(corpus, built.documents, built.pages, embedder=embedder)
 
     def corpus_name(self) -> str:
         return self._corpus
@@ -458,14 +464,14 @@ class LanceDBStore(CorpusStore):
             score = float(str(row["_score"]))
         else:
             score = 0.0
-        raw_page = row.get(self._page_column, row.get("page", 0))
+        raw_page = row.get(self._page_column, 0)
         pdf_page = int(str(raw_page)) if raw_page is not None else 0
         raw_printed = row.get("printed_page")
         printed = str(raw_printed) if raw_printed not in (None, "") else None
         return PassageRecord(
             chunk_id=str(row.get("chunk_id", "")),
-            document_id=str(row.get(self._id_column, row.get("uuid", ""))),
-            title=str(row.get(self._title_column, row.get("book", ""))),
+            document_id=str(row.get(self._id_column, "")),
+            title=str(row.get(self._title_column, "")),
             corpus=self._corpus,
             pdf_page=pdf_page,
             printed_page=printed,
@@ -526,7 +532,7 @@ class LanceDBStore(CorpusStore):
         return PageContent(
             document_id=document_id,
             corpus=self._corpus,
-            title=str(row.get(self._title_column, row.get("book", document_id))),
+            title=str(row.get(self._title_column, document_id)),
             pdf_page=int(pdf_page),
             printed_page=str(raw_printed) if raw_printed not in (None, "") else None,
             text=str(row.get("text", "")),
@@ -541,7 +547,7 @@ class LanceDBStore(CorpusStore):
         entries = [
             TocEntry(
                 title=str(row.get("title", "")),
-                pdf_page=int(row.get(self._page_column, row.get("page", 0))),
+                pdf_page=int(row.get(self._page_column, 0)),
                 printed_page=str(row["printed_page"]) if row.get("printed_page") not in (None, "") else None,
                 level=int(row.get("level", 1)),
             )
@@ -562,6 +568,53 @@ class LanceDBBackend:
     fetch_k: int = 20
     abstention_gate: MondrianAbstentionGate = field(default_factory=MondrianAbstentionGate)
 
+    def _empty_response(
+        self,
+        corpus: str,
+        cleaned_q: str,
+        cleaned_terms: str,
+        retrieval_mode: str,
+    ) -> SearchResponse:
+        qpp = extract_qpp_features(cleaned_q, terms=cleaned_terms)
+        env = self.abstention_gate.evaluate(corpus, qpp, query=cleaned_q, has_hits=False)
+        return SearchResponse(corpus=corpus, retrieval_mode=retrieval_mode, hits=(), abstention=env)
+
+    def _order_candidates(
+        self,
+        cleaned_q: str,
+        fused: Sequence[FusedCandidate[PassageRecord]],
+        *,
+        rerank: bool,
+    ) -> tuple[list[tuple[PassageRecord, float]], list[float]]:
+        if rerank and self.reranker is not None:
+            pairs = [(cleaned_q, cand.item.text) for cand in fused]
+            rerank_scores = self.reranker.score_pairs(pairs)
+            paired = sorted(zip(fused, rerank_scores, strict=True), key=lambda pair: -pair[1])
+            return [(cand.item, float(score)) for cand, score in paired], rerank_scores
+        return [(cand.item, cand.fused_score) for cand in fused], []
+
+    @staticmethod
+    def _highlight_hits(
+        ordered_items: Sequence[tuple[PassageRecord, float]],
+        *,
+        k: int,
+        highlight_query: str,
+    ) -> list[PassageRecord]:
+        return [
+            PassageRecord(
+                chunk_id=item.chunk_id,
+                document_id=item.document_id,
+                title=item.title,
+                corpus=item.corpus,
+                pdf_page=item.pdf_page,
+                printed_page=item.printed_page,
+                text=item.text,
+                score=round(score, 6),
+                highlight=best_sentence_lexical(highlight_query, item.text),
+            )
+            for item, score in ordered_items[:k]
+        ]
+
     def search(
         self,
         question: str,
@@ -576,9 +629,7 @@ class LanceDBBackend:
         cleaned_terms = terms.strip()
         corpus = self.store.corpus_name()
         if not cleaned_q or k <= 0:
-            qpp = extract_qpp_features(cleaned_q, terms=cleaned_terms)
-            env = self.abstention_gate.evaluate(corpus, qpp, query=cleaned_q, has_hits=False)
-            return SearchResponse(corpus=corpus, retrieval_mode="empty", hits=(), abstention=env)
+            return self._empty_response(corpus, cleaned_q, cleaned_terms, "empty")
 
         pool_k = max(k, self.fetch_k)
         q_vec = self.embedder.encode([cleaned_q], is_query=True)[0]
@@ -596,42 +647,11 @@ class LanceDBBackend:
             limit=pool_k,
             params=self.fusion,
         )
-
         if not fused:
-            qpp = extract_qpp_features(cleaned_q, terms=cleaned_terms)
-            env = self.abstention_gate.evaluate(corpus, qpp, query=cleaned_q, has_hits=False)
-            return SearchResponse(corpus=corpus, retrieval_mode=retrieval_mode, hits=(), abstention=env)
+            return self._empty_response(corpus, cleaned_q, cleaned_terms, retrieval_mode)
 
-        rerank_scores: list[float] = []
-        ordered_items: list[tuple[PassageRecord, float]]
-        if rerank and self.reranker is not None:
-            pairs = [(cleaned_q, cand.item.text) for cand in fused]
-            rerank_scores = self.reranker.score_pairs(pairs)
-            paired = sorted(
-                zip(fused, rerank_scores, strict=True),
-                key=lambda pair: -pair[1],
-            )
-            ordered_items = [(cand.item, float(score)) for cand, score in paired]
-        else:
-            ordered_items = [(cand.item, cand.fused_score) for cand in fused]
-
-        top_hits: list[PassageRecord] = []
-        highlight_query = f"{cleaned_q} {cleaned_terms}".strip()
-        for item, score in ordered_items[:k]:
-            top_hits.append(
-                PassageRecord(
-                    chunk_id=item.chunk_id,
-                    document_id=item.document_id,
-                    title=item.title,
-                    corpus=item.corpus,
-                    pdf_page=item.pdf_page,
-                    printed_page=item.printed_page,
-                    text=item.text,
-                    score=round(score, 6),
-                    highlight=best_sentence_lexical(highlight_query, item.text),
-                )
-            )
-
+        ordered_items, rerank_scores = self._order_candidates(cleaned_q, fused, rerank=rerank)
+        top_hits = self._highlight_hits(ordered_items, k=k, highlight_query=lexical_query)
         lead = top_hits[0]
         qpp = extract_qpp_features(
             cleaned_q,

@@ -277,7 +277,6 @@ class LanceDBEnvBackend(RetrievalBackend):
                 raise ImportError(
                     "LanceDBEnvBackend requires the optional `lancedb` extra (`uv sync --extra lancedb`)."
                 ) from exc
-        self._db_path = db_path
         self._db = lancedb.connect(str(db_path))
         self._chunks_table = chunks_table
         self._pages_table = pages_table

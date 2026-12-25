@@ -11,7 +11,7 @@ import tomllib
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Final, Literal
+from typing import Final, Literal, TypeVar
 
 from pageground_core.corpus import CorpusSource
 from pageground_core.schema import (
@@ -168,36 +168,48 @@ def default_manifest_bytes() -> bytes:
     return resource.read_bytes()
 
 
+_EnumT = TypeVar("_EnumT")
+
+
+def _parse_enum_field(
+    raw: Mapping[str, object],
+    key: str,
+    mapping: Mapping[str, _EnumT],
+    *,
+    target_id: str,
+    default: str = "",
+) -> _EnumT:
+    cleaned = str(raw.get(key) or default).strip().lower()
+    if cleaned not in mapping:
+        raise ValueError(f"target {target_id!r}: unsupported {key} {cleaned!r}")
+    return mapping[cleaned]
+
+
+def _parse_target_year(raw_year: object, target_id: str) -> int | None:
+    if raw_year is None or raw_year == "":
+        return None
+    if isinstance(raw_year, int) and not isinstance(raw_year, bool):
+        return raw_year
+    raise ValueError(f"target {target_id!r}: year must be an integer, got {raw_year!r}")
+
+
 def _parse_manifest_target(raw: Mapping[str, object]) -> ManifestTarget:
     target_id = str(raw.get("target_id") or "").strip()
-    raw_source = str(raw.get("source_kind") or "").strip().lower()
-    if raw_source not in _SOURCE_KINDS:
-        raise ValueError(f"target {target_id!r}: unsupported source_kind {raw_source!r}")
-    raw_corpus = str(raw.get("corpus") or "").strip().lower()
-    if raw_corpus not in _CORPUS_KINDS:
-        raise ValueError(f"target {target_id!r}: unsupported corpus {raw_corpus!r}")
-    raw_tier = str(raw.get("tier") or "full").strip().lower()
-    if raw_tier not in _TIER_KINDS:
-        raise ValueError(f"target {target_id!r}: unsupported tier {raw_tier!r}")
-    raw_year = raw.get("year")
-    year: int | None
-    if raw_year is None or raw_year == "":
-        year = None
-    elif isinstance(raw_year, int) and not isinstance(raw_year, bool):
-        year = raw_year
-    else:
-        raise ValueError(f"target {target_id!r}: year must be an integer, got {raw_year!r}")
+    source_kind = _parse_enum_field(raw, "source_kind", _SOURCE_KINDS, target_id=target_id)
+    corpus = _parse_enum_field(raw, "corpus", _CORPUS_KINDS, target_id=target_id)
+    tier = _parse_enum_field(raw, "tier", _TIER_KINDS, target_id=target_id, default="full")
+    year = _parse_target_year(raw.get("year"), target_id)
     url = str(raw.get("url") or "").strip()
     source_url = str(raw.get("source_url") or url).strip()
     spdx = validate_open_license(str(raw.get("spdx_license") or ""), document_id=target_id)
     sha = _validate_sha256(str(raw.get("sha256") or ""), label=f"target {target_id!r}")
     return ManifestTarget(
         target_id=target_id,
-        source_kind=_SOURCE_KINDS[raw_source],
-        corpus=_CORPUS_KINDS[raw_corpus],
+        source_kind=source_kind,
+        corpus=corpus,
         title=str(raw.get("title") or "").strip(),
         spdx_license=spdx,
-        tier=_TIER_KINDS[raw_tier],
+        tier=tier,
         url=url,
         source_url=source_url,
         year=year,

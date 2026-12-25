@@ -6,7 +6,7 @@ import re
 import warnings
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
-from typing import Final
+from typing import Any, Final
 from urllib.parse import urlencode
 
 from pageground_core.corpus import CorpusSource
@@ -80,6 +80,47 @@ def build_arxiv_oai_url(arxiv_id: str) -> str:
     return f"{ARXIV_OAI_ENDPOINT}?{params}"
 
 
+def _extract_entry_pdf_url(entry: Any, arxiv_id: str) -> str:
+    for link in entry.find_all("link"):
+        href = str(link.get("href") or "").strip()
+        link_title = str(link.get("title") or "").strip().lower()
+        link_type = str(link.get("type") or "").strip().lower()
+        if href and (link_title == "pdf" or link_type == "application/pdf"):
+            return href
+    return f"https://arxiv.org/pdf/{arxiv_id}.pdf"
+
+
+def _extract_entry_year(entry: Any) -> int | None:
+    published_tag = entry.find("published")
+    if published_tag is None:
+        return None
+    year_match = _YEAR_RE.match(published_tag.get_text(" ", strip=True))
+    return int(year_match.group(1)) if year_match else None
+
+
+def _parse_atom_entry(entry: Any) -> ArxivPaperMeta | None:
+    id_tag = entry.find("id")
+    title_tag = entry.find("title")
+    if id_tag is None or title_tag is None:
+        return None
+    raw_id_url = id_tag.get_text(" ", strip=True)
+    match = _ARXIV_ID_RE.search(raw_id_url)
+    arxiv_id = match.group(1).strip() if match else raw_id_url.rsplit("/", 1)[-1].strip()
+    if not arxiv_id:
+        return None
+    title = " ".join(title_tag.get_text(" ", strip=True).split())
+    lic_tag = entry.find("arxiv:license") or entry.find("license")
+    inline_lic = lic_tag.get_text(" ", strip=True) if lic_tag is not None else None
+    return ArxivPaperMeta(
+        arxiv_id=arxiv_id,
+        title=title,
+        pdf_url=_extract_entry_pdf_url(entry, arxiv_id),
+        source_url=f"https://arxiv.org/abs/{arxiv_id}",
+        year=_extract_entry_year(entry),
+        inline_license_url=inline_lic or None,
+    )
+
+
 def parse_arxiv_atom_feed(atom_xml: str) -> list[ArxivPaperMeta]:
     """Parse arXiv Atom API XML into `ArxivPaperMeta` entries without using unsafe XML parsers."""
     try:
@@ -92,44 +133,9 @@ def parse_arxiv_atom_feed(atom_xml: str) -> list[ArxivPaperMeta]:
         soup = BeautifulSoup(atom_xml, "html.parser")
     entries: list[ArxivPaperMeta] = []
     for entry in soup.find_all("entry"):
-        id_tag = entry.find("id")
-        title_tag = entry.find("title")
-        if id_tag is None or title_tag is None:
-            continue
-        raw_id_url = id_tag.get_text(" ", strip=True)
-        match = _ARXIV_ID_RE.search(raw_id_url)
-        arxiv_id = match.group(1).strip() if match else raw_id_url.rsplit("/", 1)[-1].strip()
-        if not arxiv_id:
-            continue
-        title = " ".join(title_tag.get_text(" ", strip=True).split())
-        pdf_url = ""
-        for link in entry.find_all("link"):
-            href = str(link.get("href") or "").strip()
-            link_title = str(link.get("title") or "").strip().lower()
-            link_type = str(link.get("type") or "").strip().lower()
-            if href and (link_title == "pdf" or link_type == "application/pdf"):
-                pdf_url = href
-                break
-        if not pdf_url:
-            pdf_url = f"https://arxiv.org/pdf/{arxiv_id}.pdf"
-        published_tag = entry.find("published")
-        year: int | None = None
-        if published_tag is not None:
-            year_match = _YEAR_RE.match(published_tag.get_text(" ", strip=True))
-            if year_match:
-                year = int(year_match.group(1))
-        lic_tag = entry.find("arxiv:license") or entry.find("license")
-        inline_lic = lic_tag.get_text(" ", strip=True) if lic_tag is not None else None
-        entries.append(
-            ArxivPaperMeta(
-                arxiv_id=arxiv_id,
-                title=title,
-                pdf_url=pdf_url,
-                source_url=f"https://arxiv.org/abs/{arxiv_id}",
-                year=year,
-                inline_license_url=inline_lic or None,
-            )
-        )
+        parsed = _parse_atom_entry(entry)
+        if parsed is not None:
+            entries.append(parsed)
     return entries
 
 
