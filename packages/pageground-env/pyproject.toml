@@ -23,3 +23,6 @@ build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/pageground_env"]
+
+[tool.deptry]
+known_first_party = ["pageground_env"]

@@ -39,3 +39,16 @@ build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/pageground_serve"]
+
+[tool.deptry]
+known_first_party = ["pageground_serve"]
+
+[tool.deptry.package_module_name_map]
+lancedb = "lancedb"
+sentence-transformers = "sentence_transformers"
+torch = "torch"
+
+[tool.deptry.per_rule_ignores]
+# Optional extras: `lancedb` is loaded dynamically via importlib.import_module("lancedb")
+# in store.py; `pyarrow`, `sentence-transformers`, and `torch` are optional user runtime extras.
+DEP002 = ["lancedb", "pyarrow", "sentence-transformers", "torch"]

@@ -25,3 +25,10 @@ build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/pageground_bench"]
+
+[tool.deptry]
+known_first_party = ["pageground_bench"]
+
+[tool.deptry.package_module_name_map]
+huggingface-hub = "huggingface_hub"
+inspect-ai = "inspect_ai"

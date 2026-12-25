@@ -1,0 +1,10 @@
+title = "pageground secret scan"
+
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "Non-repo/untracked runtime directories, venvs, build artifacts, and caches"
+paths = [
+    '''(^|/)(\.env(\..*)?|\.venv|node_modules|build|dist|logs|hf_staging|\.cache|\.git|\.pytest_cache|\.ruff_cache|\.grimp_cache|\.import_linter_cache|\.complexipy_cache|\.hypothesis|[^/]+\.lance)(/|$)''',
+]

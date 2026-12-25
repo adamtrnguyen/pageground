@@ -6,9 +6,7 @@ readme = "README.md"
 license = { text = "Apache-2.0" }
 authors = [{ name = "Adam Nguyen", email = "adamnguyen.vim@gmail.com" }]
 requires-python = ">=3.11.5,<3.14"
-dependencies = [
-    "pydantic>=2.7",
-]
+dependencies = []
 
 [project.optional-dependencies]
 parquet = ["pyarrow>=18.0"]
@@ -26,3 +24,9 @@ build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/pageground_core"]
+
+[tool.deptry]
+known_first_party = ["pageground_core"]
+
+[tool.deptry.package_module_name_map]
+beautifulsoup4 = "bs4"

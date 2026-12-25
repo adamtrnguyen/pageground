@@ -7,6 +7,8 @@ __pycache__/
 .cache/
 .import_linter_cache/
 .grimp_cache/
+.complexipy_cache/
+.hypothesis/
 dist/
 build/
 *.egg-info/

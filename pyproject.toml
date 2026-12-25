@@ -38,7 +38,12 @@ dev = [
     "ruff==0.17.2",
     "ty==0.0.88",
     "import-linter>=2.3",
+    "grimp>=3.15",
     "codespell>=2.4",
+    "vulture>=2.16",
+    "deptry>=0.25.1",
+    "complexipy>=9.0.0",
+    "hypothesis>=6.179.0",
 ]
 
 [tool.ruff]
@@ -55,7 +60,7 @@ src = [
 [tool.ruff.lint]
 preview = true
 select = [
-    "E", "F", "W", "I", "B", "UP", "C901", "TID252",
+    "E", "F", "W", "I", "B", "UP", "C901", "TID251", "TID252",
     "SIM", "RET", "PIE", "C4", "PERF", "FURB", "PT",
     "S102", "S103", "S104", "S105", "S106", "S107", "S108", "S110", "S112", "S113",
     "S201", "S202", "S301", "S307", "S310", "S314", "S324",
@@ -64,6 +69,10 @@ select = [
 
 [tool.ruff.lint.flake8-tidy-imports]
 ban-relative-imports = "all"
+
+[tool.ruff.lint.flake8-tidy-imports.banned-api]
+"typing.Protocol".msg = "Avoid Protocol slop: use explicit abc.ABC interfaces or plain Callable types."
+"urllib.request".msg = "Keep HTTP behind pageground_core.sources.common (httpx); never import urllib.request."
 
 [tool.ruff.lint.flake8-bugbear]
 extend-immutable-calls = [
@@ -74,6 +83,12 @@ extend-immutable-calls = [
 [tool.ruff.lint.per-file-ignores]
 "tests/*" = ["S101", "S104", "S105", "S106", "S108", "S310"]
 
+[tool.ruff.format]
+quote-style = "double"
+indent-style = "space"
+skip-magic-trailing-comma = false
+line-ending = "auto"
+
 [tool.ty.environment]
 extra-paths = [
     "packages/pageground-core/src",
@@ -82,15 +97,101 @@ extra-paths = [
     "packages/pageground-serve/src",
 ]
 
+[tool.ty.rules]
+unused-awaitable = "error"
+possibly-missing-attribute = "error"
+possibly-unresolved-reference = "error"
+division-by-zero = "error"
+blanket-ignore-comment = "error"
+redundant-cast = "error"
+redundant-condition = "error"
+unused-ignore-comment = "error"
+unused-type-ignore-comment = "error"
+truthiness-test-of-callable = "error"
+unresolved-global = "error"
+disjoint-cast = "error"
+unsound-assignment = "error"
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-addopts = "--disable-socket --allow-unix-socket --allow-hosts=127.0.0.1,::1"
+addopts = "--disable-socket --allow-unix-socket --allow-hosts=127.0.0.1,::1 --tb=short --no-header"
 timeout = 15
+tmp_path_retention_policy = "failed"
 filterwarnings = [
     "error",
     # SWIG 4.x C-extension init segfaults on Python 3.13 when DeprecationWarning is turned into an exception.
     "ignore:builtin type SwigPy.* has no __module__ attribute:DeprecationWarning",
     "ignore:builtin type swigvarlink has no __module__ attribute:DeprecationWarning",
+]
+
+[tool.coverage.run]
+branch = true
+source = [
+    "packages/pageground-core/src/pageground_core",
+    "packages/pageground-bench/src/pageground_bench",
+    "packages/pageground-env/src/pageground_env",
+    "packages/pageground-serve/src/pageground_serve",
+]
+
+[tool.coverage.report]
+skip_covered = true
+show_missing = true
+fail_under = 85
+
+[tool.vulture]
+min_confidence = 60
+paths = [
+    "packages/pageground-core/src",
+    "packages/pageground-bench/src",
+    "packages/pageground-env/src",
+    "packages/pageground-serve/src",
+    "tests",
+]
+ignore_decorators = [
+    "@app.get",
+    "@app.post",
+    "@app.command",
+    "@cli.command",
+    "@task",
+    "@scorer",
+    "@model_validator",
+    "@field_validator",
+    "@pytest.fixture",
+    "@rule",
+    "@invariant",
+]
+ignore_names = [
+    # [project.scripts] CLI entrypoints (pageground-bench, pageground-env, pageground-serve):
+    "main",
+    # Pydantic v2 BaseModel config & OpenEnv framework class attribute:
+    "model_config",
+    "SUPPORTS_CONCURRENT_SESSIONS",
+    # Pytest hooks / markers & Hypothesis RuleBasedStateMachine lifecycle hooks:
+    "pytest_*",
+    "pytestmark",
+    "teardown",
+    # Serialized / public frozen dataclass fields (exported via asdict()/to_dict() or public API return structs):
+    "platt_score",
+    "qpp_heuristic_score",
+    "negative_page_hits",
+    "holdout_ids",
+    "lancedb_path",
+    "output_second",
+    "order_label",
+    "ab_winner",
+    "ba_winner",
+    "rationale_ab",
+    "rationale_ba",
+    "win_rate_b_ex_ties",
+    "flip_rate",
+    "sign_test_p_value",
+    "mean_scores_a",
+    "mean_scores_b",
+    "threshold_at_95_tpr",
+    "dense_score",
+    "lexical_score",
+    "input_manifest_sha256",
+    "cache_path",
 ]
 
 [tool.codespell]

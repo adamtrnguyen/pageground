@@ -4,6 +4,7 @@ root_packages =
     pageground_bench
     pageground_env
     pageground_serve
+include_external_packages = True
 
 [importlinter:contract:core-is-leaf]
 name = pageground_core never imports pageground_bench, pageground_env, or pageground_serve
@@ -22,3 +23,81 @@ modules =
     pageground_bench
     pageground_env
     pageground_serve
+
+[importlinter:contract:core-domain-no-sources]
+name = Pure core modules never import pageground_core.sources (HTTP/PDF/HTML ingestion stays isolated)
+type = forbidden
+source_modules =
+    pageground_core.schema
+    pageground_core.reliability
+    pageground_core.pairwise
+    pageground_core.abstention
+    pageground_core.provenance
+    pageground_core.corpus
+    pageground_core.retrieval
+forbidden_modules =
+    pageground_core.sources
+
+[importlinter:contract:pure-core-no-io-or-web]
+name = Pure core stats/verifiers/retrieval never import web, CLI, HTTP, PDF, HTML, or storage libraries
+type = forbidden
+source_modules =
+    pageground_core.schema
+    pageground_core.reliability
+    pageground_core.pairwise
+    pageground_core.abstention
+    pageground_core.provenance
+    pageground_core.retrieval
+forbidden_modules =
+    httpx
+    fastapi
+    uvicorn
+    starlette
+    typer
+    subprocess
+    socket
+    http
+    inspect_ai
+    huggingface_hub
+    pyarrow
+    bs4
+    pypdf
+    pymupdf
+    lancedb
+allow_indirect_imports = True
+
+[importlinter:contract:single-http-door]
+name = Only pageground_core.sources.common imports httpx across all workspace packages
+type = forbidden
+source_modules =
+    pageground_core
+    pageground_bench
+    pageground_env
+    pageground_serve
+forbidden_modules =
+    httpx
+ignored_imports =
+    pageground_core.sources.common -> httpx
+allow_indirect_imports = True
+
+[importlinter:contract:no-subprocess-or-socket]
+name = No workspace package imports subprocess or raw socket
+type = forbidden
+source_modules =
+    pageground_core
+    pageground_bench
+    pageground_env
+    pageground_serve
+forbidden_modules =
+    subprocess
+    socket
+
+[importlinter:contract:internal-cycles]
+name = Internal packages and modules are acyclic across all 4 workspace packages
+type = acyclic_siblings
+ancestors =
+    pageground_core
+    pageground_bench
+    pageground_env
+    pageground_serve
+depth = 6
