@@ -68,7 +68,12 @@ def quote_found(
     min_words: int = 5,
     shingle_threshold: float = 0.80,
 ) -> bool:
-    """Verify QUOTE appears verbatim (or >= 80% of 5-word shingles) on the exact cited `(document_id, pdf_page)`."""
+    """Verify QUOTE appears verbatim on word boundaries (or >= 80% of 5-word shingles) on `(document_id, pdf_page)`.
+
+    Exact matching enforces leading and trailing token boundaries so partial-word overlaps
+    (e.g. `"art of war..."` inside `"cart of war..."`) never pass. Existing RLVR evaluation
+    suites scored prior to this word-boundary fix should be re-scored on the next run.
+    """
     q_words = tokenize_words(str(citation.get("quote") or ""))
     doc_id = resolve_doc_id(citation)
     page_num = citation.get("pdf_page")
@@ -77,7 +82,7 @@ def quote_found(
     page_words = tokenize_words(lookup_page(doc_id, page_num))
     if not page_words:
         return False
-    if " ".join(q_words) in " ".join(page_words):
+    if f" {' '.join(q_words)} " in f" {' '.join(page_words)} ":
         return True
     q_shingles = {tuple(q_words[i : i + min_words]) for i in range(len(q_words) - min_words + 1)}
     p_shingles = {tuple(page_words[i : i + min_words]) for i in range(len(page_words) - min_words + 1)}

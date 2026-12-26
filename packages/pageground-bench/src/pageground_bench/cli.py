@@ -4,33 +4,21 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import typer
 
-from pageground_bench.chart2 import run_chart2_scaffold, write_chart2_preview
-from pageground_bench.hf_publish import publish_hf_artifacts
-from pageground_bench.inspect_io import compare_eval_logs, summarize_eval_log
-from pageground_bench.report import (
-    render_compare_markdown,
-    render_pareto_markdown,
-    render_summary_markdown,
-)
-from pageground_bench.scaffold import render_suite_review_markdown, verify_scaffold
-from pageground_bench.tasks import SUITES, default_bundle_path
-from pageground_core.corpus import verify_built_corpus
-from pageground_core.reliability import ParetoPoint, pareto_frontier
-from pageground_core.schema import LicenseViolationError, load_sample_bundle
-from pageground_core.sources import (
-    ChecksumMismatchError,
-    CorpusBuildReceipt,
-    FetchBytesFn,
-    ManifestTarget,
-    OutputFormat,
-    ProfileKind,
-    build_corpus_from_manifest,
-    load_corpus_manifest,
-)
+from pageground_bench.paths import default_bundle_path
+from pageground_core.schema import SUITES
+
+if TYPE_CHECKING:
+    from pageground_core.sources import (
+        CorpusBuildReceipt,
+        FetchBytesFn,
+        ManifestTarget,
+        OutputFormat,
+        ProfileKind,
+    )
 
 _PROFILES: dict[str, ProfileKind] = {"smoke": "smoke", "full": "full"}
 _FORMATS: dict[str, OutputFormat] = {"parquet": "parquet", "jsonl": "jsonl"}
@@ -59,6 +47,8 @@ def _parse_source(raw: str) -> str:
 
 def _run_validate_corpus(target: Path) -> None:
     if target.is_dir() or target.name in {"build_manifest.json", "manifest.json"}:
+        from pageground_core.corpus import verify_built_corpus
+
         report = verify_built_corpus(target)
         licenses = ", ".join(report.licenses) if report.licenses else "none"
         typer.echo(
@@ -69,6 +59,8 @@ def _run_validate_corpus(target: Path) -> None:
         )
         return
     if target.suffix.lower() == ".toml":
+        from pageground_core.sources import load_corpus_manifest
+
         manifest = load_corpus_manifest(target)
         licenses = ", ".join(sorted({t.spdx_license for t in manifest.targets}))
         typer.echo(
@@ -76,6 +68,8 @@ def _run_validate_corpus(target: Path) -> None:
             f"(licenses={licenses}; sha256={manifest.sha256[:12]})"
         )
         return
+    from pageground_core.schema import load_sample_bundle
+
     bundle = load_sample_bundle(target)
     typer.echo(
         f"OK: {len(bundle.documents)} open-license docs, {len(bundle.pages)} verbatim pages, {len(bundle.tasks)} tasks"
@@ -143,6 +137,9 @@ def _execute_build_corpus(
     fetch_bytes: FetchBytesFn | None,
     lancedb_module: Any | None,
 ) -> None:
+    from pageground_core.schema import LicenseViolationError
+    from pageground_core.sources import ChecksumMismatchError, build_corpus_from_manifest, load_corpus_manifest
+
     prof = _parse_profile(profile)
     fmt = _parse_format(output_format)
     src = _parse_source(source)
@@ -202,6 +199,9 @@ def validate_corpus(
     ),
 ) -> None:
     """Fail-closed SPDX open-license and SHA-256 checksum verification over a corpus bundle, build, or manifest."""
+    from pageground_core.schema import LicenseViolationError
+    from pageground_core.sources import ChecksumMismatchError
+
     try:
         _run_validate_corpus(path or default_bundle_path())
     except (LicenseViolationError, ChecksumMismatchError, ValueError, FileNotFoundError) as exc:
@@ -216,6 +216,9 @@ def cmd_summary(
     as_json: bool = typer.Option(False, "--json", help="Emit machine-readable JSON instead of Markdown."),
 ) -> None:
     """Summarize one Inspect `.eval` archive with Wilson CIs, Clopper-Pearson U95, pass^k, and latency/cost."""
+    from pageground_bench.inspect_io import summarize_eval_log
+    from pageground_bench.report import render_summary_markdown
+
     report = summarize_eval_log(log_path, scorer_name=scorer, pass_threshold=threshold)
     if as_json:
         typer.echo(json.dumps(report.to_dict(), indent=2))
@@ -233,6 +236,9 @@ def cmd_compare(
     as_json: bool = typer.Option(False, "--json", help="Emit machine-readable JSON instead of Markdown."),
 ) -> None:
     """Compare two Inspect `.eval` logs with exact McNemar, paired bootstrap CI, and sample ID diffs."""
+    from pageground_bench.inspect_io import compare_eval_logs
+    from pageground_bench.report import render_compare_markdown
+
     diff = compare_eval_logs(
         baseline,
         candidate,
@@ -252,6 +258,9 @@ def compute_pareto(
     as_json: bool = typer.Option(False, "--json", help="Emit machine-readable JSON instead of Markdown."),
 ) -> None:
     """Extract the 2D `(cost/latency ↓, quality ↑)` non-dominated Pareto frontier."""
+    from pageground_bench.report import render_pareto_markdown
+    from pageground_core.reliability import ParetoPoint, pareto_frontier
+
     raw = json.loads(points_json.read_text(encoding="utf-8"))
     points = [
         ParetoPoint(
@@ -284,6 +293,8 @@ def publish_hf(
     ),
 ) -> None:
     """Validate licenses & cards, stage HF folders, and optionally push to Hugging Face Hub."""
+    from pageground_bench.hf_publish import publish_hf_artifacts
+
     lines = publish_hf_artifacts(
         repo_root or Path.cwd(),
         namespace=namespace,
@@ -314,6 +325,8 @@ def cmd_verify_scaffold(
     as_json: bool = typer.Option(False, "--json", help="Emit machine-readable JSON summary."),
 ) -> None:
     """Verify every positive quote, oracle score, and negative hole in the open-corpus scaffold."""
+    from pageground_bench.scaffold import render_suite_review_markdown, verify_scaffold
+
     report = verify_scaffold(scaffold_path, corpus_dir)
     if review_out is not None:
         review_out.parent.mkdir(parents=True, exist_ok=True)
@@ -357,6 +370,8 @@ def cmd_chart2_scaffold(
     as_json: bool = typer.Option(False, "--json", help="Emit summary JSON to stdout."),
 ) -> None:
     """Evaluate Chart 2 calibrated abstention arms locally over the open-license corpus scaffold."""
+    from pageground_bench.chart2 import run_chart2_scaffold, write_chart2_preview
+
     report = run_chart2_scaffold(corpus_dir, scaffold_path, target_risk=target_risk, confidence=confidence)
     json_p, svg_p, md_p = write_chart2_preview(report, out_dir)
     if as_json:

@@ -2,25 +2,32 @@
 
 from __future__ import annotations
 
+import heapq
 import math
-import re
 import zlib
+from array import array
 from collections import Counter, defaultdict
 from collections.abc import Callable, Hashable, Sequence
 from dataclasses import dataclass
 from itertools import starmap
-from typing import Final, Generic, TypeVar
+from typing import Any, Final, Generic, TypeVar
 
-from pageground_core.abstention import content_tokens
-from pageground_core.corpus import BuiltCorpus
+from pageground_core.abstention import content_tokens_from_words
+from pageground_core.corpus import BuiltCorpus, resolve_section_page
 from pageground_core.provenance import tokenize_words
 from pageground_core.schema import ChunkRecord, DocumentRecord, PageRecord, SectionRecord
+
+try:
+    import numpy as _np
+except ImportError:  # pragma: no cover - optional accelerator
+    _np = None
 
 T = TypeVar("T")
 
 RRF_K: Final[int] = 60
-_PDF_TOC_PAGE_RE = re.compile(r"-p(\d+)$")
 _SUBWORD_BUCKETS: Final[int] = 4096
+_EMPTY_U32: Final[array[int]] = array("I")
+_EMPTY_F64: Final[array[float]] = array("d")
 
 
 @dataclass(frozen=True)
@@ -213,33 +220,41 @@ class _ChunkMeta:
     length: int
 
 
-def _subword_features(text: str) -> Counter[int]:
-    """Extract deterministic hashed character-4gram + word-prefix features for zero-GPU semantic-neighborhood proxy."""
-    counts: Counter[int] = Counter()
-    tokens = content_tokens(text)
-    for tok in tokens:
-        # Prefix stem captures morphological overlap (e.g. quantize / quantization).
-        stem = tok[:5] if len(tok) > 5 else tok
-        counts[zlib.crc32(f"s:{stem}".encode()) % _SUBWORD_BUCKETS] += 2
-        if len(tok) >= 4:
-            padded = f"^{tok}$"
-            for i in range(len(padded) - 3):
-                gram = padded[i : i + 4]
-                counts[zlib.crc32(gram.encode()) % _SUBWORD_BUCKETS] += 1
+def _token_subword_buckets(tok: str) -> tuple[tuple[int, int], ...]:
+    counts: dict[int, int] = {}
+    stem = tok[:5] if len(tok) > 5 else tok
+    sb = zlib.crc32(f"s:{stem}".encode()) % _SUBWORD_BUCKETS
+    counts[sb] = 2
+    if len(tok) >= 4:
+        padded = f"^{tok}$"
+        for i in range(len(padded) - 3):
+            gb = zlib.crc32(padded[i : i + 4].encode()) % _SUBWORD_BUCKETS
+            counts[gb] = counts.get(gb, 0) + 1
+    return tuple(sorted(counts.items()))
+
+
+def _subword_features_from_words(
+    words: Sequence[str],
+    vocab_memo: dict[str, tuple[tuple[int, int], ...]] | None = None,
+) -> dict[int, int]:
+    """Extract deterministic hashed character-4gram + word-prefix features from pre-tokenized words."""
+    counts: dict[int, int] = {}
+    for tok in sorted(content_tokens_from_words(words)):
+        if vocab_memo is not None:
+            pairs = vocab_memo.get(tok)
+            if pairs is None:
+                pairs = _token_subword_buckets(tok)
+                vocab_memo[tok] = pairs
+        else:
+            pairs = _token_subword_buckets(tok)
+        for bucket, delta in pairs:
+            counts[bucket] = counts.get(bucket, 0) + delta
     return counts
 
 
-def _resolve_section_page(
-    section: SectionRecord,
-    anchor_to_page: dict[tuple[str, str], int],
-) -> int:
-    direct = anchor_to_page.get((section.document_id, section.anchor))
-    if direct is not None:
-        return direct
-    match = _PDF_TOC_PAGE_RE.search(section.anchor)
-    if match is not None:
-        return int(match.group(1))
-    return 1
+def _subword_features(text: str) -> dict[int, int]:
+    """Extract deterministic hashed character-4gram + word-prefix features for zero-GPU semantic-neighborhood proxy."""
+    return _subword_features_from_words(tokenize_words(text))
 
 
 class ParquetChunkIndex:
@@ -259,27 +274,43 @@ class ParquetChunkIndex:
         k1: float = 1.5,
         b: float = 0.75,
         build_dense_proxy: bool = True,
+        use_numpy: bool | None = None,
     ) -> None:
         self._k1 = k1
         self._b = b
+        self._use_numpy = (_np is not None) if use_numpy is None else (bool(use_numpy) and _np is not None)
         self._docs: dict[str, DocumentRecord] = {d.document_id: d for d in documents}
         self._pages: dict[tuple[str, int], PageRecord] = {(p.document_id, p.pdf_page): p for p in pages}
         self._toc_by_doc = self._build_toc_map(pages, sections)
 
         effective_chunks = list(chunks) if chunks else self._chunks_from_pages(pages)
         self._metas: list[_ChunkMeta] = []
-        self._lex_postings: dict[str, list[tuple[int, int]]] = defaultdict(list)
+        self._corpus_chunk_ids: dict[str, array[int]] = {}
+        self._doc_chunk_ids: dict[str, array[int]] = {}
+        self._corpus_chunk_ids_np: dict[str, Any] = {}
+        self._doc_chunk_ids_np: dict[str, Any] = {}
         self._lex_df: dict[str, int] = {}
-        self._dense_postings: dict[int, list[tuple[int, float]]] = defaultdict(list)
+        self._lex_ids: dict[str, array[int]] = {}
+        self._lex_wts: dict[str, array[float]] = {}
+        self._lex_ids_np: dict[str, Any] = {}
+        self._lex_wts_np: dict[str, Any] = {}
         self._dense_idf: dict[int, float] = {}
+        self._dense_ids: list[array[int]] = []
+        self._dense_wts: list[array[float]] = []
+        self._dense_ids_np: list[Any] = []
+        self._dense_wts_np: list[Any] = []
         self._has_dense_proxy = build_dense_proxy
 
-        subword_raw, subword_df, total_len = self._index_chunks(effective_chunks, build_dense_proxy)
+        lex_ids, lex_tfs, chunk_offsets, chunk_buckets, chunk_counts, subword_df, total_len = self._index_chunks(
+            effective_chunks, build_dense_proxy
+        )
         self._avgdl = (total_len / len(self._metas)) if self._metas else 1.0
-        for tok, plist in self._lex_postings.items():
-            self._lex_df[tok] = len(plist)
-        if build_dense_proxy and subword_raw:
-            self._finalize_dense_proxy(subword_raw, subword_df)
+        self._finalize_lexical(lex_ids, lex_tfs)
+        lex_ids.clear()
+        lex_tfs.clear()
+        if build_dense_proxy and self._metas:
+            self._finalize_dense_proxy(chunk_offsets, chunk_buckets, chunk_counts, subword_df)
+            del chunk_offsets[:], chunk_buckets[:], chunk_counts[:]
 
     def _build_toc_map(
         self,
@@ -293,7 +324,7 @@ class ParquetChunkIndex:
         }
         toc_by_doc: dict[str, list[dict[str, object]]] = defaultdict(list)
         for sec in sections:
-            pdf_page = _resolve_section_page(sec, anchor_to_page)
+            pdf_page = resolve_section_page(sec.document_id, sec.anchor, anchor_to_page)
             toc_by_doc[sec.document_id].append(
                 {
                     "title": sec.heading,
@@ -324,24 +355,58 @@ class ParquetChunkIndex:
             )
         return out
 
+    @staticmethod
+    def _record_dense_chunk(
+        tokens: Sequence[str],
+        vocab_memo: dict[str, tuple[tuple[int, int], ...]],
+        chunk_buckets: array[int],
+        chunk_counts: array[int],
+        chunk_offsets: array[int],
+        subword_df: list[int],
+    ) -> None:
+        sw = _subword_features_from_words(tokens, vocab_memo)
+        for bucket, cnt in sorted(sw.items()):
+            chunk_buckets.append(bucket)
+            chunk_counts.append(cnt)
+            subword_df[bucket] += 1
+        chunk_offsets.append(len(chunk_buckets))
+
     def _index_chunks(
         self,
         chunks: Sequence[ChunkRecord],
         build_dense_proxy: bool,
-    ) -> tuple[list[Counter[int]], Counter[int], int]:
-        subword_raw: list[Counter[int]] = []
-        subword_df: Counter[int] = Counter()
+    ) -> tuple[
+        dict[str, array[int]],
+        dict[str, array[int]],
+        array[int],
+        array[int],
+        array[int],
+        list[int],
+        int,
+    ]:
+        lex_ids: dict[str, array[int]] = defaultdict(lambda: array("I"))
+        lex_tfs: dict[str, array[int]] = defaultdict(lambda: array("I"))
+        chunk_offsets: array[int] = array("I", [0])
+        chunk_buckets: array[int] = array("H")
+        chunk_counts: array[int] = array("I")
+        subword_df = [0] * _SUBWORD_BUCKETS
+        vocab_memo: dict[str, tuple[tuple[int, int], ...]] = {}
+        corpus_ids: dict[str, array[int]] = defaultdict(lambda: array("I"))
+        doc_ids: dict[str, array[int]] = defaultdict(lambda: array("I"))
         total_len = 0
+
         for idx, ch in enumerate(chunks):
             doc = self._docs.get(ch.document_id)
             title = doc.title if doc is not None else ch.document_id
             pdf_page = int(ch.pdf_page) if ch.pdf_page is not None else 1
             pg_rec = self._pages.get((ch.document_id, pdf_page))
-            indexed_text = f"{title} {ch.text}"
-            tokens = tokenize_words(indexed_text)
+            tokens = tokenize_words(f"{title} {ch.text}")
             for tok, cnt in Counter(tokens).items():
-                self._lex_postings[tok].append((idx, cnt))
+                lex_ids[tok].append(idx)
+                lex_tfs[tok].append(cnt)
             total_len += len(tokens)
+            corpus_ids[ch.corpus].append(idx)
+            doc_ids[ch.document_id].append(idx)
             self._metas.append(
                 _ChunkMeta(
                     chunk_id=ch.chunk_id,
@@ -356,32 +421,103 @@ class ParquetChunkIndex:
                 )
             )
             if build_dense_proxy:
-                sw = _subword_features(indexed_text)
-                subword_raw.append(sw)
-                for bucket in sw:
-                    subword_df[bucket] += 1
-        return subword_raw, subword_df, total_len
+                self._record_dense_chunk(tokens, vocab_memo, chunk_buckets, chunk_counts, chunk_offsets, subword_df)
 
-    def _finalize_dense_proxy(self, subword_raw: Sequence[Counter[int]], subword_df: Counter[int]) -> None:
-        n_chunks = max(1, len(self._metas))
-        for bucket, df in subword_df.items():
-            self._dense_idf[bucket] = math.log(1.0 + (n_chunks - df + 0.5) / (df + 0.5))
-        for idx, sw in enumerate(subword_raw):
-            weighted = {b: (1.0 + math.log(cnt)) * self._dense_idf[b] for b, cnt in sw.items()}
-            norm = math.sqrt(sum(w * w for w in weighted.values()))
+        self._corpus_chunk_ids = dict(corpus_ids)
+        self._doc_chunk_ids = dict(doc_ids)
+        if self._use_numpy and _np is not None:
+            self._corpus_chunk_ids_np = {k: _np.frombuffer(v, dtype=_np.uint32) for k, v in corpus_ids.items()}
+            self._doc_chunk_ids_np = {k: _np.frombuffer(v, dtype=_np.uint32) for k, v in doc_ids.items()}
+        return lex_ids, lex_tfs, chunk_offsets, chunk_buckets, chunk_counts, subword_df, total_len
+
+    def _finalize_lexical(
+        self,
+        lex_ids: dict[str, array[int]],
+        lex_tfs: dict[str, array[int]],
+    ) -> None:
+        n_docs = max(1, len(self._metas))
+        k1 = self._k1
+        b = self._b
+        k1_plus_1 = k1 + 1.0
+        k1_norms = [k1 * (1.0 - b + b * (m.length / self._avgdl)) for m in self._metas]
+        for tok, ids_arr in lex_ids.items():
+            df = len(ids_arr)
+            self._lex_df[tok] = df
+            idf = math.log(1.0 + (n_docs - df + 0.5) / (df + 0.5))
+            tfs_arr = lex_tfs[tok]
+            wts_arr = array(
+                "d",
+                (idf * (freq * k1_plus_1 / (freq + k1_norms[idx])) for idx, freq in zip(ids_arr, tfs_arr, strict=True)),
+            )
+            self._lex_ids[tok] = ids_arr
+            self._lex_wts[tok] = wts_arr
+            if self._use_numpy and _np is not None:
+                self._lex_ids_np[tok] = _np.frombuffer(ids_arr, dtype=_np.uint32)
+                self._lex_wts_np[tok] = _np.frombuffer(wts_arr, dtype=_np.float64)
+
+    @staticmethod
+    def _populate_dense_buckets(
+        n_chunks: int,
+        chunk_offsets: array[int],
+        chunk_buckets: array[int],
+        chunk_counts: array[int],
+        dense_idf: dict[int, float],
+    ) -> tuple[list[array[int]], list[array[float]]]:
+        bucket_ids: list[array[int]] = [array("I") for _ in range(_SUBWORD_BUCKETS)]
+        bucket_wts: list[array[float]] = [array("d") for _ in range(_SUBWORD_BUCKETS)]
+        log = math.log
+        sqrt = math.sqrt
+        for idx in range(n_chunks):
+            lo = chunk_offsets[idx]
+            hi = chunk_offsets[idx + 1]
+            if lo == hi:
+                continue
+            weights = [(1.0 + log(chunk_counts[pos])) * dense_idf[chunk_buckets[pos]] for pos in range(lo, hi)]
+            norm = sqrt(sum(w * w for w in weights))
             if norm <= 0.0:
                 continue
-            for b, w in weighted.items():
-                self._dense_postings[b].append((idx, w / norm))
+            for pos, w in zip(range(lo, hi), weights, strict=True):
+                b = chunk_buckets[pos]
+                bucket_ids[b].append(idx)
+                bucket_wts[b].append(w / norm)
+        return bucket_ids, bucket_wts
+
+    def _finalize_dense_proxy(
+        self,
+        chunk_offsets: array[int],
+        chunk_buckets: array[int],
+        chunk_counts: array[int],
+        subword_df: Sequence[int],
+    ) -> None:
+        n_chunks = max(1, len(self._metas))
+        dense_idf = self._dense_idf
+        for bucket, df in enumerate(subword_df):
+            if df > 0:
+                dense_idf[bucket] = math.log(1.0 + (n_chunks - df + 0.5) / (df + 0.5))
+        bucket_ids, bucket_wts = self._populate_dense_buckets(
+            len(self._metas), chunk_offsets, chunk_buckets, chunk_counts, dense_idf
+        )
+        self._dense_ids = [arr or _EMPTY_U32 for arr in bucket_ids]
+        self._dense_wts = [arr or _EMPTY_F64 for arr in bucket_wts]
+        if self._use_numpy and _np is not None:
+            self._dense_ids_np = [_np.frombuffer(arr, dtype=_np.uint32) if arr else None for arr in self._dense_ids]
+            self._dense_wts_np = [_np.frombuffer(arr, dtype=_np.float64) if arr else None for arr in self._dense_wts]
 
     @classmethod
-    def from_built_corpus(cls, built: BuiltCorpus, *, build_dense_proxy: bool = True) -> ParquetChunkIndex:
+    def from_built_corpus(
+        cls,
+        built: BuiltCorpus,
+        *,
+        build_dense_proxy: bool = True,
+        use_numpy: bool | None = None,
+    ) -> ParquetChunkIndex:
         return cls(
             built.documents,
             built.pages,
             built.sections,
             built.chunks,
             build_dense_proxy=build_dense_proxy,
+            use_numpy=use_numpy,
         )
 
     @property
@@ -411,26 +547,124 @@ class ParquetChunkIndex:
             snippet=m.text[:260],
         )
 
-    def _accumulate_bm25(
+    def _candidate_indices_stdlib(self, corpus: str, document_id: str) -> array[int] | None:
+        if not corpus and not document_id:
+            return None
+        if document_id:
+            doc_ids = self._doc_chunk_ids.get(document_id)
+            if not doc_ids:
+                return _EMPTY_U32
+            if not corpus:
+                return doc_ids
+            return array("I", (i for i in doc_ids if self._metas[i].corpus == corpus))
+        return self._corpus_chunk_ids.get(corpus, _EMPTY_U32)
+
+    def _candidate_indices_numpy(self, corpus: str, document_id: str) -> Any | None:
+        assert _np is not None
+        if not corpus and not document_id:
+            return None
+        if document_id:
+            doc_np = self._doc_chunk_ids_np.get(document_id)
+            if doc_np is None or len(doc_np) == 0:
+                return _np.empty(0, dtype=_np.uint32)
+            if not corpus:
+                return doc_np
+            filtered = [i for i in self._doc_chunk_ids[document_id] if self._metas[i].corpus == corpus]
+            return _np.asarray(filtered, dtype=_np.uint32)
+        corpus_np = self._corpus_chunk_ids_np.get(corpus)
+        return corpus_np if corpus_np is not None else _np.empty(0, dtype=_np.uint32)
+
+    def _rank_top_k_stdlib(
         self,
-        q_tokens: Sequence[str],
+        scores: list[float],
+        cand_arr: array[int] | None,
+        k: int,
+    ) -> list[tuple[int, float]]:
+        if cand_arr is None:
+            pairs = [(idx, sc) for idx, sc in enumerate(scores) if sc > 0.0]
+        else:
+            pairs = [(idx, scores[idx]) for idx in cand_arr if scores[idx] > 0.0]
+        if not pairs:
+            return []
+        metas = self._metas
+        return heapq.nsmallest(
+            k,
+            pairs,
+            key=lambda pair: (-pair[1], metas[pair[0]].document_id, metas[pair[0]].pdf_page),
+        )
+
+    def _rank_top_k_numpy(
+        self,
+        scores: Any,
+        cand_np: Any | None,
+        k: int,
+    ) -> list[tuple[int, float]]:
+        assert _np is not None
+        if cand_np is None:
+            nz = _np.flatnonzero(scores > 0.0)
+            cand_ids = nz
+            cand_scores = scores[nz]
+        else:
+            if len(cand_np) == 0:
+                return []
+            sub = scores[cand_np]
+            mask = sub > 0.0
+            cand_ids = cand_np[mask]
+            cand_scores = sub[mask]
+        n_cand = len(cand_ids)
+        if n_cand == 0:
+            return []
+        if n_cand > k:
+            # Keep every candidate tied at the k-th cutoff before exact tie-break sorting.
+            cutoff = float(_np.partition(cand_scores, n_cand - k)[n_cand - k])
+            top_mask = cand_scores >= cutoff
+            cand_ids = cand_ids[top_mask]
+            cand_scores = cand_scores[top_mask]
+        metas = self._metas
+        pairs = list(zip(cand_ids.tolist(), cand_scores.tolist(), strict=True))
+        pairs.sort(key=lambda pair: (-pair[1], metas[pair[0]].document_id, metas[pair[0]].pdf_page))
+        return pairs[:k]
+
+    def _search_lexical_numpy(
+        self,
+        q_counts: Counter[str],
         corpus: str,
         document_id: str,
-    ) -> dict[int, float]:
-        n_docs = max(1, len(self._metas))
-        accum: dict[int, float] = defaultdict(float)
-        for tok in q_tokens:
-            postings = self._lex_postings.get(tok)
-            if not postings:
+        k: int,
+    ) -> list[ChunkSearchHit]:
+        assert _np is not None
+        cand_np = self._candidate_indices_numpy(corpus, document_id)
+        if cand_np is not None and len(cand_np) == 0:
+            return []
+        scores_np = _np.zeros(len(self._metas), dtype=_np.float64)
+        for tok, q_cnt in q_counts.items():
+            ids_np = self._lex_ids_np.get(tok)
+            if ids_np is None:
                 continue
-            df = self._lex_df[tok]
-            idf = math.log(1.0 + (n_docs - df + 0.5) / (df + 0.5))
-            for idx, freq in postings:
-                if not self._matches_filter(idx, corpus, document_id):
-                    continue
-                denom = freq + self._k1 * (1.0 - self._b + self._b * (self._metas[idx].length / self._avgdl))
-                accum[idx] += idf * (freq * (self._k1 + 1.0) / denom)
-        return accum
+            wts_np = self._lex_wts_np[tok]
+            scores_np[ids_np] += wts_np if q_cnt == 1 else q_cnt * wts_np
+        ranked = self._rank_top_k_numpy(scores_np, cand_np, k)
+        return list(starmap(self._to_hit, ranked))
+
+    def _search_lexical_stdlib(
+        self,
+        q_counts: Counter[str],
+        corpus: str,
+        document_id: str,
+        k: int,
+    ) -> list[ChunkSearchHit]:
+        cand_arr = self._candidate_indices_stdlib(corpus, document_id)
+        if cand_arr is not None and not cand_arr:
+            return []
+        scores = [0.0] * len(self._metas)
+        for tok, q_cnt in q_counts.items():
+            ids_arr = self._lex_ids.get(tok)
+            if ids_arr is None:
+                continue
+            for idx, w in zip(ids_arr, self._lex_wts[tok], strict=True):
+                scores[idx] += w if q_cnt == 1 else q_cnt * w
+        ranked = self._rank_top_k_stdlib(scores, cand_arr, k)
+        return list(starmap(self._to_hit, ranked))
 
     def search_lexical(
         self,
@@ -442,33 +676,66 @@ class ParquetChunkIndex:
         k: int = 10,
     ) -> list[ChunkSearchHit]:
         """Fast inverted-index Okapi BM25 lexical search over indexed chunks."""
-        if k <= 0:
+        if k <= 0 or not self._metas:
             return []
         q_tokens = tokenize_words(f"{query} {terms}")
         if not q_tokens:
             return []
-        accum = self._accumulate_bm25(q_tokens, corpus, document_id)
-        if not accum:
-            return []
-        ranked = sorted(
-            accum.items(),
-            key=lambda pair: (-pair[1], self._metas[pair[0]].document_id, self._metas[pair[0]].pdf_page),
-        )
-        return list(starmap(self._to_hit, ranked[:k]))
+        q_counts = Counter(q_tokens)
+        if self._use_numpy and _np is not None:
+            return self._search_lexical_numpy(q_counts, corpus, document_id, k)
+        return self._search_lexical_stdlib(q_counts, corpus, document_id, k)
 
-    def _matches_filter(self, idx: int, corpus: str, document_id: str) -> bool:
-        meta = self._metas[idx]
-        if corpus and meta.corpus != corpus:
-            return False
-        return not (document_id and meta.document_id != document_id)
-
-    def _dense_query_vector(self, query_text: str) -> dict[int, float]:
+    def _dense_query_vector(self, query_text: str) -> list[tuple[int, float]]:
         sw = _subword_features(query_text)
-        raw = {b: (1.0 + math.log(cnt)) * self._dense_idf[b] for b, cnt in sw.items() if b in self._dense_idf}
-        norm = math.sqrt(sum(w * w for w in raw.values()))
+        raw = [(b, (1.0 + math.log(cnt)) * self._dense_idf[b]) for b, cnt in sorted(sw.items()) if b in self._dense_idf]
+        norm = math.sqrt(sum(w * w for _, w in raw))
         if norm <= 0.0:
-            return {}
-        return {b: w / norm for b, w in raw.items()}
+            return []
+        return [(b, w / norm) for b, w in raw]
+
+    def _search_dense_numpy(
+        self,
+        unit_q: list[tuple[int, float]],
+        corpus: str,
+        document_id: str,
+        k: int,
+    ) -> list[ChunkSearchHit]:
+        assert _np is not None
+        cand_np = self._candidate_indices_numpy(corpus, document_id)
+        if cand_np is not None and len(cand_np) == 0:
+            return []
+        scores_np = _np.zeros(len(self._metas), dtype=_np.float64)
+        ids_list = self._dense_ids_np
+        wts_list = self._dense_wts_np
+        for bucket, qw in unit_q:
+            b_ids = ids_list[bucket]
+            if b_ids is not None:
+                scores_np[b_ids] += qw * wts_list[bucket]
+        ranked = self._rank_top_k_numpy(scores_np, cand_np, k)
+        return [self._to_hit(idx, min(1.0, max(0.0, score))) for idx, score in ranked]
+
+    def _search_dense_stdlib(
+        self,
+        unit_q: list[tuple[int, float]],
+        corpus: str,
+        document_id: str,
+        k: int,
+    ) -> list[ChunkSearchHit]:
+        cand_arr = self._candidate_indices_stdlib(corpus, document_id)
+        if cand_arr is not None and not cand_arr:
+            return []
+        scores = [0.0] * len(self._metas)
+        dense_ids = self._dense_ids
+        dense_wts = self._dense_wts
+        for bucket, qw in unit_q:
+            b_ids = dense_ids[bucket]
+            if not b_ids:
+                continue
+            for idx, doc_w in zip(b_ids, dense_wts[bucket], strict=True):
+                scores[idx] += qw * doc_w
+        ranked = self._rank_top_k_stdlib(scores, cand_arr, k)
+        return [self._to_hit(idx, min(1.0, max(0.0, score))) for idx, score in ranked]
 
     def search_dense_proxy(
         self,
@@ -480,23 +747,14 @@ class ParquetChunkIndex:
         k: int = 10,
     ) -> list[ChunkSearchHit]:
         """Deterministic hashed char-4gram + stem TF-IDF cosine similarity (zero-GPU dense proxy)."""
-        if k <= 0 or not self._has_dense_proxy:
+        if k <= 0 or not self._has_dense_proxy or not self._metas:
             return []
         unit_q = self._dense_query_vector(f"{query} {terms}")
         if not unit_q:
             return []
-        accum: dict[int, float] = defaultdict(float)
-        for bucket, qw in unit_q.items():
-            for idx, doc_w in self._dense_postings.get(bucket, ()):
-                if self._matches_filter(idx, corpus, document_id):
-                    accum[idx] += qw * doc_w
-        if not accum:
-            return []
-        ranked = sorted(
-            accum.items(),
-            key=lambda pair: (-pair[1], self._metas[pair[0]].document_id, self._metas[pair[0]].pdf_page),
-        )
-        return [self._to_hit(idx, min(1.0, max(0.0, score))) for idx, score in ranked[:k]]
+        if self._use_numpy and _np is not None:
+            return self._search_dense_numpy(unit_q, corpus, document_id, k)
+        return self._search_dense_stdlib(unit_q, corpus, document_id, k)
 
     def search_hybrid(
         self,

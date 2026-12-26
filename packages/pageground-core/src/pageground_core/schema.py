@@ -12,6 +12,14 @@ CorpusKind = Literal["books", "papers", "docs", "web"]
 SuiteKind = Literal["abstention", "coverage", "factcheck", "section", "syntopical"]
 SplitKind = Literal["dev", "holdout", "train"]
 
+SUITES: Final[tuple[SuiteKind, ...]] = (
+    "abstention",
+    "coverage",
+    "factcheck",
+    "section",
+    "syntopical",
+)
+
 _SUITES: Final[Mapping[str, SuiteKind]] = {
     "abstention": "abstention",
     "coverage": "coverage",

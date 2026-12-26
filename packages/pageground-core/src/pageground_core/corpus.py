@@ -27,6 +27,22 @@ from pageground_core.schema import (
 )
 
 _WS_RE = re.compile(r"\s+")
+_PDF_TOC_PAGE_RE = re.compile(r"-p(\d+)$")
+
+
+def resolve_section_page(
+    document_id: str,
+    anchor: str,
+    anchor_to_page: Mapping[tuple[str, str], int],
+) -> int:
+    """Resolve a section's 1-based `pdf_page` from an anchor-to-page map or trailing `-p<N>` suffix."""
+    direct = anchor_to_page.get((document_id, anchor))
+    if direct is not None:
+        return direct
+    match = _PDF_TOC_PAGE_RE.search(anchor)
+    if match is not None:
+        return int(match.group(1))
+    return 1
 
 
 class CorpusSource(ABC):
@@ -468,6 +484,11 @@ def _enrich_lancedb_rows(
     titles_by_doc = {str(row["document_id"]): str(row["title"]) for row in docs_rows}
     corpus_by_doc = {str(row["document_id"]): str(row["corpus"]) for row in docs_rows}
     printed_by_page = {(str(row["document_id"]), int(row["pdf_page"])): row.get("printed_page") for row in pages_rows}
+    anchor_to_page: dict[tuple[str, str], int] = {}
+    for row in pages_rows:
+        printed = row.get("printed_page")
+        if isinstance(printed, str) and printed.startswith("#"):
+            anchor_to_page[(str(row["document_id"]), printed[1:])] = int(row["pdf_page"])
 
     enriched_pages: list[dict[str, object]] = [
         {
@@ -484,11 +505,11 @@ def _enrich_lancedb_rows(
         {
             "document_id": str(row["document_id"]),
             "title": str(row["heading"]),
-            "pdf_page": idx,
+            "pdf_page": resolve_section_page(str(row["document_id"]), str(row["anchor"]), anchor_to_page),
             "printed_page": f"#{row['anchor']}",
             "level": int(row["level"]),
         }
-        for idx, row in enumerate(sections_rows, start=1)
+        for row in sections_rows
     ]
     enriched_chunks: list[dict[str, object]] = [
         {

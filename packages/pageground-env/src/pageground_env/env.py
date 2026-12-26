@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import json
+import threading
 import uuid
+from collections.abc import Mapping
 from dataclasses import asdict, dataclass, field
 
 from pageground_core.provenance import score_task, tokenize_words
@@ -78,13 +80,18 @@ class PageGroundOpenEnv:
         *,
         backend: RetrievalBackend | None = None,
         write_through_cache: dict[str, WebTierDoc] | None = None,
+        write_through_lock: threading.RLock | None = None,
+        tasks_by_id: Mapping[str, BenchTask] | None = None,
         cost_cfg: TieredCostConfig | None = None,
         max_turns: int = 12,
     ) -> None:
         self._bundle = bundle
         self._backend = backend or BM25MemoryBackend.from_bundle(bundle)
-        self._tasks_by_id: dict[str, BenchTask] = {t.task_id: t for t in bundle.tasks}
+        self._tasks_by_id: Mapping[str, BenchTask] = (
+            tasks_by_id if tasks_by_id is not None else {t.task_id: t for t in bundle.tasks}
+        )
         self._t1_cache: dict[str, WebTierDoc] = write_through_cache if write_through_cache is not None else {}
+        self._t1_lock = write_through_lock
         self._cost_cfg = cost_cfg or TieredCostConfig()
         self._max_turns = max_turns
         self._active_task: BenchTask | None = None
@@ -96,13 +103,35 @@ class PageGroundOpenEnv:
 
     @property
     def write_through_size(self) -> int:
+        if self._t1_lock is not None:
+            with self._t1_lock:
+                return len(self._t1_cache)
         return len(self._t1_cache)
+
+    def _t1_get(self, document_id: str) -> WebTierDoc | None:
+        if self._t1_lock is not None:
+            with self._t1_lock:
+                return self._t1_cache.get(document_id)
+        return self._t1_cache.get(document_id)
+
+    def _t1_snapshot(self) -> list[WebTierDoc]:
+        if self._t1_lock is not None:
+            with self._t1_lock:
+                return list(self._t1_cache.values())
+        return list(self._t1_cache.values())
+
+    def _t1_put(self, doc: WebTierDoc) -> None:
+        if self._t1_lock is not None:
+            with self._t1_lock:
+                self._t1_cache[doc.document_id] = doc
+            return
+        self._t1_cache[doc.document_id] = doc
 
     def _lookup_page(self, document_id: str, pdf_page: int) -> str:
         local = self._backend.read_page(document_id, pdf_page)
         if local is not None:
             return local
-        cached = self._t1_cache.get(document_id)
+        cached = self._t1_get(document_id)
         if cached is not None and pdf_page == 1:
             return cached.text
         return ""
@@ -198,7 +227,7 @@ class PageGroundOpenEnv:
         # Also consult T1 shared write-through web memory at $0 when corpus is unset or "web".
         t1_hits: list[dict[str, object]] = []
         if not corpus or corpus == "web":
-            for score, wdoc in _rank_web_docs(f"{question} {terms}", list(self._t1_cache.values()), k):
+            for score, wdoc in _rank_web_docs(f"{question} {terms}", self._t1_snapshot(), k):
                 t1_hits.append(
                     {
                         "document_id": wdoc.document_id,
@@ -248,7 +277,7 @@ class PageGroundOpenEnv:
         query = str(args.get("query") or "")
         k = coerce_int(args.get("k"), default=3)
         # Check T1 write-through cache first so repeat queries pay $0 automatically.
-        cached = _rank_web_docs(query, list(self._t1_cache.values()), k)
+        cached = _rank_web_docs(query, self._t1_snapshot(), k)
         if cached and cached[0][0] >= 0.30:
             self._bump(t1=1, spend=self._cost_cfg.t1_write_through_usd)
             hits = [
@@ -268,7 +297,7 @@ class PageGroundOpenEnv:
         self._bump(t3=1, spend=self._cost_cfg.t3_paid_clean_usd)
         hits = []
         for s, d in _rank_web_docs(query, list(self._bundle.web_t3), k):
-            self._t1_cache[d.document_id] = d
+            self._t1_put(d)
             hits.append(
                 {"document_id": d.document_id, "title": d.title, "pdf_page": 1, "score": round(s, 4), "text": d.text}
             )

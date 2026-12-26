@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import bisect
 import math
 import random
 import statistics
@@ -211,7 +212,8 @@ def _log_binom_pmf(j: int, n: int, p: float) -> float:
     )
 
 
-def _binom_cdf(k: int, n: int, p: float) -> float:
+def binom_cdf(k: int, n: int, p: float) -> float:
+    """Exact binomial cumulative distribution `P(X <= k)` for `X ~ Binomial(n, p)`."""
     if p <= 0.0:
         return 1.0
     if p >= 1.0:
@@ -235,7 +237,7 @@ def clopper_pearson_upper(k: int, n: int, *, confidence: float = 0.95) -> float 
     lo, hi = 0.0, 1.0
     for _ in range(_BISECT_ITERS):
         mid = 0.5 * (lo + hi)
-        if _binom_cdf(k, n, mid) > alpha:
+        if binom_cdf(k, n, mid) > alpha:
             lo = mid
         else:
             hi = mid
@@ -388,15 +390,24 @@ def compute_auroc(probs: Sequence[float], labels: Sequence[bool]) -> float:
 
 def _compute_ece(probs: Sequence[float], y_float: Sequence[float], num_bins: int) -> float:
     n = len(probs)
-    ece = 0.0
-    for b in range(num_bins):
-        lo, hi = b / num_bins, (b + 1) / num_bins
-        idxs = [i for i, p in enumerate(probs) if (lo <= p < hi or (b == num_bins - 1 and p == 1.0))]
-        if not idxs:
+    counts = [0] * num_bins
+    sum_p = [0.0] * num_bins
+    sum_y = [0.0] * num_bins
+    for p, y in zip(probs, y_float, strict=True):
+        if p < 0.0 or p > 1.0:
             continue
-        acc = sum(y_float[i] for i in idxs) / len(idxs)
-        conf = sum(probs[i] for i in idxs) / len(idxs)
-        ece += (len(idxs) / n) * abs(acc - conf)
+        b = num_bins - 1 if p == 1.0 else min(num_bins - 1, int(p * num_bins))
+        while b > 0 and p < b / num_bins:
+            b -= 1
+        while b + 1 < num_bins and p >= (b + 1) / num_bins:
+            b += 1
+        counts[b] += 1
+        sum_p[b] += p
+        sum_y[b] += y
+    ece = 0.0
+    for count, sp, sy in zip(counts, sum_p, sum_y, strict=True):
+        if count:
+            ece += (count / n) * abs((sy / count) - (sp / count))
     return ece
 
 
@@ -408,16 +419,22 @@ def _operating_point_metrics(
     target_tpr: float,
     max_fpr: float,
 ) -> tuple[float, float, float]:
-    if not pos or not neg:
+    n_pos = len(pos)
+    n_neg = len(neg)
+    if not n_pos or not n_neg:
         return 0.5, 0.0, 0.0
-    needed = max(1, math.ceil(target_tpr * len(pos)))
-    thresh_95 = pos[max(0, len(pos) - needed)]
-    fpr_95 = sum(1 for p in neg if p >= thresh_95) / len(neg)
+    needed = max(1, math.ceil(target_tpr * n_pos))
+    thresh_95 = pos[max(0, n_pos - needed)]
+    fpr_95 = (n_neg - bisect.bisect_left(neg, thresh_95)) / n_neg
 
     best_recall = 0.0
     for cand in sorted(set(probs), reverse=True):
-        if sum(1 for p in neg if p >= cand) / len(neg) <= max_fpr:
-            best_recall = max(best_recall, sum(1 for p in pos if p >= cand) / len(pos))
+        fpr = (n_neg - bisect.bisect_left(neg, cand)) / n_neg
+        if fpr > max_fpr:
+            break
+        recall = (n_pos - bisect.bisect_left(pos, cand)) / n_pos
+        if recall > best_recall:
+            best_recall = recall
     return thresh_95, fpr_95, best_recall
 
 

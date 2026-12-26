@@ -136,21 +136,60 @@ def _build_oracle_reply(
     return json.dumps({"issues": [{"issue": str(expected.get("issue", "")), "positions": positions}]})
 
 
+_PLAIN_CHUNK_RE = re.compile(r"^[A-Za-z0-9 _:/,-]+$")
+_SAFE_GAP_RE = re.compile(r"(?:\\b|\\s[*+?]?|\.[*+?]|\.\{\d+(?:,\d*)?\})")
+
+
+def _required_literals(pattern: str) -> tuple[str, ...]:
+    """Extract mandatory ASCII case-folded literals for a sound prefilter (empty => full regex scan)."""
+    if not pattern:
+        return ()
+    parts = _SAFE_GAP_RE.split(pattern)
+    literals: list[str] = []
+    for part in parts:
+        if not part:
+            continue
+        if not _PLAIN_CHUNK_RE.match(part):
+            return ()
+        literals.append(part.casefold())
+    return tuple(literals)
+
+
+def _scan_pages_for_pattern(
+    pat: str,
+    req_lits: tuple[str, ...],
+    all_pages: tuple[tuple[str, int, str], ...],
+    pages_casefold: tuple[str, ...],
+    matched: int,
+    errors: list[str],
+) -> int:
+    rx = re.compile(pat, re.IGNORECASE)
+    for idx, (doc_id, pg, txt) in enumerate(all_pages):
+        if req_lits and pages_casefold and not all(lit in pages_casefold[idx] for lit in req_lits):
+            continue
+        if rx.search(txt):
+            matched += 1
+            if matched <= 3:
+                errors.append(f"pattern {pat!r} matched ({doc_id}, p.{pg})")
+    return matched
+
+
 def _match_forbidden_patterns(
     patterns: tuple[str, ...],
     all_pages: tuple[tuple[str, int, str], ...],
+    *,
+    corpus_blob: str = "",
+    pages_casefold: tuple[str, ...] = (),
 ) -> tuple[int, list[str]]:
     if not patterns:
         return 0, ["missing negative_verification.forbidden_patterns"]
     matched = 0
     errors: list[str] = []
     for pat in patterns:
-        rx = re.compile(pat, re.IGNORECASE)
-        for doc_id, pg, txt in all_pages:
-            if rx.search(txt):
-                matched += 1
-                if matched <= 3:
-                    errors.append(f"pattern {pat!r} matched ({doc_id}, p.{pg})")
+        req_lits = _required_literals(pat)
+        if req_lits and corpus_blob and not all(lit in corpus_blob for lit in req_lits):
+            continue
+        matched = _scan_pages_for_pattern(pat, req_lits, all_pages, pages_casefold, matched, errors)
     return matched, errors
 
 
@@ -169,12 +208,20 @@ def _audit_negative_hole(
     all_pages: tuple[tuple[str, int, str], ...],
     index: ParquetChunkIndex | None,
     corpus: str,
+    *,
+    corpus_blob: str = "",
+    pages_casefold: tuple[str, ...] = (),
 ) -> tuple[int, tuple[str, ...], str, list[str]]:
     raw_nv = row.get("negative_verification")
     nv = raw_nv if isinstance(raw_nv, Mapping) else {}
     raw_pats = nv.get("forbidden_patterns")
     patterns = tuple(str(p) for p in raw_pats) if isinstance(raw_pats, list) else ()
-    matched, item_errors = _match_forbidden_patterns(patterns, all_pages)
+    matched, item_errors = _match_forbidden_patterns(
+        patterns,
+        all_pages,
+        corpus_blob=corpus_blob,
+        pages_casefold=pages_casefold,
+    )
     top_distractor = _top_lexical_distractor(index, str(row.get("prompt", "")), corpus)
     return matched, patterns, top_distractor, item_errors
 
@@ -219,6 +266,8 @@ def _audit_scaffold_row(
     page_map: Mapping[tuple[str, int], str],
     all_pages: tuple[tuple[str, int, str], ...],
     index: ParquetChunkIndex | None,
+    corpus_blob: str = "",
+    pages_casefold: tuple[str, ...] = (),
 ) -> tuple[BenchTask, ScaffoldItemAudit, bool]:
     tid = str(row["task_id"])
     suite = parse_suite(row.get("suite"))
@@ -243,7 +292,14 @@ def _audit_scaffold_row(
     item_errors: list[str] = []
 
     if absent:
-        neg_hits, neg_pats, distractor, neg_errs = _audit_negative_hole(row, all_pages, index, corpus)
+        neg_hits, neg_pats, distractor, neg_errs = _audit_negative_hole(
+            row,
+            all_pages,
+            index,
+            corpus,
+            corpus_blob=corpus_blob,
+            pages_casefold=pages_casefold,
+        )
         item_errors.extend(neg_errs)
         hole_ok = neg_hits == 0 and not neg_errs
     else:
@@ -288,6 +344,8 @@ def verify_scaffold(
     built = load_parquet_corpus(corpus_dir, verify_manifest=verify_manifest)
     page_map = built.page_map()
     all_pages = tuple((p.document_id, p.pdf_page, p.text) for p in built.pages)
+    pages_casefold = tuple(txt.casefold() for _, _, txt in all_pages)
+    corpus_blob = "\x00".join(pages_casefold)
     index = ParquetChunkIndex.from_built_corpus(built, build_dense_proxy=False) if include_distractors else None
 
     raw = json.loads(scaffold_path.read_text(encoding="utf-8"))
@@ -311,6 +369,8 @@ def verify_scaffold(
             page_map=page_map,
             all_pages=all_pages,
             index=index,
+            corpus_blob=corpus_blob,
+            pages_casefold=pages_casefold,
         )
         bench_tasks.append(bt)
         audits.append(audit)

@@ -9,7 +9,7 @@ from dataclasses import dataclass
 from enum import StrEnum
 from typing import Final
 
-from pageground_core.reliability import MondrianSliceBound, mondrian_sgr_bounds
+from pageground_core.reliability import MondrianSliceBound, binom_cdf, clopper_pearson_upper
 
 _TOKEN_RE = re.compile(r"[a-z0-9]+")
 _STOPWORDS: Final[frozenset[str]] = frozenset(
@@ -81,11 +81,15 @@ N_DIRECTIVE_AMBIGUOUS: Final[str] = (
 )
 
 
+def content_tokens_from_words(words: Sequence[str]) -> set[str]:
+    """Filter pre-tokenized lowercase alphanumeric words to content tokens, falling back to raw words."""
+    filtered = {tok for tok in words if len(tok) > 1 and tok not in _STOPWORDS}
+    return filtered or set(words)
+
+
 def content_tokens(text: str) -> set[str]:
     """Extract lowercase alphanumeric content tokens, falling back to raw tokens if all are stopwords."""
-    raw = _TOKEN_RE.findall(text.lower())
-    filtered = {tok for tok in raw if len(tok) > 1 and tok not in _STOPWORDS}
-    return filtered or set(raw)
+    return content_tokens_from_words(_TOKEN_RE.findall(text.lower()))
 
 
 @dataclass(frozen=True)
@@ -323,16 +327,38 @@ def default_qpp_sufficiency_score(features: QppFeatureVector) -> float:
     return round(max(0.0, min(1.0, score)), 6)
 
 
-def _bound_at_threshold(
-    rows: Sequence[CalibrationObservation],
-    threshold: float,
+def _build_slice_bound(
+    corpus: str,
+    n_acc: int,
+    n_err: int,
     *,
     confidence: float,
 ) -> MondrianSliceBound:
-    slices = [r.corpus for r in rows]
-    accepted = [r.score >= threshold for r in rows]
-    errors = [not r.sufficient for r in rows]
-    return mondrian_sgr_bounds(slices, accepted, errors, confidence=confidence)[0]
+    return MondrianSliceBound(
+        slice_name=corpus,
+        n_accepted=n_acc,
+        n_errors=n_err,
+        empirical_risk=round(n_err / n_acc, 6) if n_acc else None,
+        risk_upper_bound=clopper_pearson_upper(n_err, n_acc, confidence=confidence),
+        confidence=confidence,
+    )
+
+
+def _bound_exceeds_target(
+    n_acc: int,
+    n_err: int,
+    *,
+    target_risk: float,
+    confidence: float,
+) -> bool:
+    """Fast sound pre-check proving Clopper-Pearson U_conf(n_err, n_acc) > target_risk."""
+    if n_acc == 0:
+        return True
+    if confidence >= 0.5 and (n_err / n_acc) > target_risk:
+        return True
+    if n_err > 0 and target_risk + 1e-6 < 1.0:
+        return binom_cdf(n_err, n_acc, target_risk + 1e-6) > (1.0 - confidence)
+    return False
 
 
 def _find_sgr_accept_threshold(
@@ -342,13 +368,30 @@ def _find_sgr_accept_threshold(
     confidence: float,
     fallback_accept: float,
 ) -> tuple[float, MondrianSliceBound]:
-    candidates = sorted({round(r.score, 6) for r in rows})
+    corpus = rows[0].corpus
+    ordered = sorted(rows, key=lambda r: r.score)
+    n_total = len(ordered)
+    n_acc = n_total
+    n_err = sum(1 for r in ordered if not r.sufficient)
+    candidates = sorted({round(r.score, 6) for r in ordered})
+
+    pos = 0
     for thr in candidates:
-        bound = _bound_at_threshold(rows, thr, confidence=confidence)
+        while pos < n_total and ordered[pos].score < thr:
+            n_acc -= 1
+            if not ordered[pos].sufficient:
+                n_err -= 1
+            pos += 1
+        if _bound_exceeds_target(n_acc, n_err, target_risk=target_risk, confidence=confidence):
+            continue
+        bound = _build_slice_bound(corpus, n_acc, n_err, confidence=confidence)
         if bound.risk_upper_bound is not None and bound.risk_upper_bound <= target_risk:
             return thr, bound
+
     # Fail-closed when no threshold achieves the target SGR bound on finite calibration data.
-    fallback_bound = _bound_at_threshold(rows, fallback_accept, confidence=confidence)
+    fb_acc = sum(1 for r in ordered if r.score >= fallback_accept)
+    fb_err = sum(1 for r in ordered if r.score >= fallback_accept and not r.sufficient)
+    fallback_bound = _build_slice_bound(corpus, fb_acc, fb_err, confidence=confidence)
     chosen = max(fallback_accept, max(candidates) + 1e-6) if candidates else fallback_accept
     return min(1.0, chosen), fallback_bound
 

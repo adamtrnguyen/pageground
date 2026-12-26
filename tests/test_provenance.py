@@ -34,6 +34,29 @@ def test_quote_found_exact_and_shingle_and_wrong_page_rejected() -> None:
     assert not quote_found(fabricated, bundle.lookup_page)
 
 
+def test_quote_found_enforces_word_boundaries() -> None:
+    def _lookup(page_text: str):
+        return lambda _doc, _pg: page_text
+
+    quote = "art of war is a book"
+    cit = {"document_id": "d1", "pdf_page": 1, "quote": quote}
+
+    # Partial-word prefix/suffix matches must fail closed (OL-3).
+    assert not quote_found(cit, _lookup("cart of war is a bookshelf"))
+    assert not quote_found(cit, _lookup("cart of war is a book"))
+    assert not quote_found(cit, _lookup("art of war is a bookshelf"))
+    assert not quote_found(
+        {"document_id": "d1", "pdf_page": 1, "quote": "art of war"},
+        _lookup("cart of war"),
+        min_words=3,
+    )
+
+    # Exact matches at start, middle, and end boundaries must pass.
+    assert quote_found(cit, _lookup("art of war is a book"))
+    assert quote_found(cit, _lookup("the art of war is a book indeed"))
+    assert quote_found(cit, _lookup("The Art of War is a book!"))
+
+
 def test_extract_last_json_strips_think_block() -> None:
     reply = '<think>{"wrong": true}</think>\nFinal:\n```json\n{"abstain": true, "citations": []}\n```'
     assert extract_last_json_object(reply) == {"abstain": True, "citations": []}

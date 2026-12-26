@@ -295,6 +295,7 @@ def test_deterministic_parquet_rebuild_cache_reuse_lock_and_lancedb_index(tmp_pa
         out_dir=out_2,
         cache_dir=cache_dir,
         output_format="parquet",
+        max_workers=2,
         fetch_bytes=fetch,
     )
     assert r2.cache_misses == 0

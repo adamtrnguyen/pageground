@@ -21,7 +21,7 @@ from pageground_core.corpus import (
     export_corpus_parquet,
     load_parquet_corpus,
 )
-from pageground_core.schema import DocumentRecord, PageRecord, SectionRecord
+from pageground_core.schema import ChunkRecord, DocumentRecord, PageRecord, SectionRecord
 from pageground_env.app import create_app as create_env_app
 from pageground_env.retrieval import LanceDBEnvBackend, ParquetCorpusBackend, open_corpus_backend
 from tests.fakes import FakeLanceDBModule
@@ -385,10 +385,190 @@ def test_parquet_and_lancedb_backends_in_openenv_and_inspect(tmp_path: Path) -> 
     assert lhits
     assert lhits[0].document_id == "doc-http3-spec"
     assert lance_backend.read_page("paper-paged-attn", 1) is not None
-    assert len(lance_backend.read_toc("paper-paged-attn")) == 2
+    # OL-2 regression check: LanceDB TOC pdf_page must resolve real per-doc pages (1..2),
+    # never running section index (3..6), and match ParquetChunkIndex.read_toc() 100%.
+    for doc_id in ("book-calc-open", "doc-http3-spec", "paper-paged-attn"):
+        lance_toc = lance_backend.read_toc(doc_id)
+        pq_toc = pq_backend.read_toc(doc_id)
+        assert [(e["title"], e["pdf_page"]) for e in lance_toc] == [(e["title"], e["pdf_page"]) for e in pq_toc]
+        assert [e["pdf_page"] for e in lance_toc] == [1, 2]
 
     with pytest.raises(ImportError, match="lancedb"):
         LanceDBEnvBackend(corpus_dir / "index.lance")
+
+
+def _ref_subword_features(text: str) -> dict[int, int]:
+    import zlib
+    from collections import Counter
+
+    from pageground_core.abstention import content_tokens
+
+    out: Counter[int] = Counter()
+    for tok in sorted(content_tokens(text)):
+        stem = tok[:5] if len(tok) > 5 else tok
+        out[zlib.crc32(f"s:{stem}".encode()) % 4096] += 2
+        if len(tok) >= 4:
+            padded = f"^{tok}$"
+            for i in range(len(padded) - 3):
+                out[zlib.crc32(padded[i : i + 4].encode()) % 4096] += 1
+    return dict(out)
+
+
+def _naive_reference_bm25(
+    chunks: Sequence[ChunkRecord],
+    chunk_toks: list[list[str]],
+    query: str,
+    *,
+    corpus: str,
+    doc_id: str,
+    k: int,
+) -> list[tuple[str, float]]:
+    import math
+    from collections import Counter
+
+    from pageground_core.provenance import tokenize_words
+
+    n = len(chunks)
+    avgdl = sum(len(t) for t in chunk_toks) / n
+    lex_df: Counter[str] = Counter()
+    for t in chunk_toks:
+        for w in set(t):
+            lex_df[w] += 1
+    q_toks = tokenize_words(query)
+    scored: list[tuple[float, str, int, str]] = []
+    for i, ch in enumerate(chunks):
+        if (corpus and ch.corpus != corpus) or (doc_id and ch.document_id != doc_id):
+            continue
+        tf = Counter(chunk_toks[i])
+        sc = 0.0
+        for tok in q_toks:
+            freq = tf.get(tok, 0)
+            if freq:
+                idf = math.log(1.0 + (n - lex_df[tok] + 0.5) / (lex_df[tok] + 0.5))
+                denom = freq + 1.5 * (1.0 - 0.75 + 0.75 * (len(chunk_toks[i]) / avgdl))
+                sc += idf * (freq * 2.5 / denom)
+        if sc > 0.0:
+            scored.append((-sc, ch.document_id, ch.pdf_page or 1, ch.chunk_id))
+    scored.sort()
+    return [(cid, round(-neg_sc, 6)) for neg_sc, _, _, cid in scored[:k]]
+
+
+def _naive_reference_dense(
+    chunks: Sequence[ChunkRecord],
+    doc_vecs: list[dict[int, float]],
+    dense_idf: dict[int, float],
+    query: str,
+    *,
+    corpus: str,
+    doc_id: str,
+    k: int,
+) -> list[tuple[str, float]]:
+    import math
+
+    q_sw = _ref_subword_features(query)
+    q_w = {b: (1.0 + math.log(cnt)) * dense_idf[b] for b, cnt in sorted(q_sw.items()) if b in dense_idf}
+    q_norm = math.sqrt(sum(v * v for v in q_w.values()))
+    q_unit = {b: v / q_norm for b, v in q_w.items()} if q_norm > 0 else {}
+    scored: list[tuple[float, str, int, str]] = []
+    for i, ch in enumerate(chunks):
+        if (corpus and ch.corpus != corpus) or (doc_id and ch.document_id != doc_id):
+            continue
+        dot = sum(qw * doc_vecs[i].get(b, 0.0) for b, qw in q_unit.items())
+        if dot > 0.0:
+            scored.append((-dot, ch.document_id, ch.pdf_page or 1, ch.chunk_id))
+    scored.sort()
+    return [(cid, round(min(1.0, max(0.0, -neg_dot)), 6)) for neg_dot, _, _, cid in scored[:k]]
+
+
+def test_parquet_chunk_index_stdlib_and_numpy_exact_parity(tmp_path: Path) -> None:
+    import math
+    from collections import Counter
+
+    from pageground_core.provenance import tokenize_words
+    from pageground_core.retrieval import ParquetChunkIndex
+
+    corpus_dir = tmp_path / "parity_corpus"
+    export_corpus_parquet([_SyntheticMultiCorpusSource()], corpus_dir)
+    built = load_parquet_corpus(corpus_dir, verify_manifest=True)
+
+    idx_stdlib = ParquetChunkIndex.from_built_corpus(built, build_dense_proxy=True, use_numpy=False)
+    idx_numpy = ParquetChunkIndex.from_built_corpus(built, build_dense_proxy=True, use_numpy=True)
+
+    docs_by_id = {d.document_id: d for d in built.documents}
+    chunks = list(built.chunks)
+    texts = [f"{docs_by_id[c.document_id].title} {c.text}" for c in chunks]
+    chunk_toks = [tokenize_words(t) for t in texts]
+    doc_sws = [_ref_subword_features(t) for t in texts]
+    sw_df: Counter[int] = Counter(b for sw in doc_sws for b in sw)
+    n = len(chunks)
+    dense_idf = {b: math.log(1.0 + (n - df + 0.5) / (df + 0.5)) for b, df in sw_df.items()}
+    doc_vecs: list[dict[int, float]] = []
+    for sw in doc_sws:
+        w = {b: (1.0 + math.log(cnt)) * dense_idf[b] for b, cnt in sorted(sw.items())}
+        norm = math.sqrt(sum(v * v for v in w.values()))
+        doc_vecs.append({b: v / norm for b, v in w.items()} if norm > 0 else {})
+
+    test_cases = [
+        ("PagedAttention logical block table block", "", "", 5),
+        ("HTTP/3 control stream SETTINGS", "docs", "", 3),
+        ("Fundamental Theorem Calculus", "books", "book-calc-open", 2),
+        ("copy on write parallel beam search", "", "paper-paged-attn", 4),
+    ]
+    for query, corpus, doc_id, k in test_cases:
+        ref_lex = _naive_reference_bm25(chunks, chunk_toks, query, corpus=corpus, doc_id=doc_id, k=k)
+        std_lex = idx_stdlib.search_lexical(query, corpus=corpus, document_id=doc_id, k=k)
+        np_lex = idx_numpy.search_lexical(query, corpus=corpus, document_id=doc_id, k=k)
+        assert [(h.chunk_id, h.score) for h in std_lex] == ref_lex
+        assert [(h.chunk_id, h.score) for h in np_lex] == ref_lex
+
+        ref_dense = _naive_reference_dense(chunks, doc_vecs, dense_idf, query, corpus=corpus, doc_id=doc_id, k=k)
+        std_dense = idx_stdlib.search_dense_proxy(query, corpus=corpus, document_id=doc_id, k=k)
+        np_dense = idx_numpy.search_dense_proxy(query, corpus=corpus, document_id=doc_id, k=k)
+        assert [(h.chunk_id, h.score) for h in std_dense] == ref_dense
+        assert [(h.chunk_id, h.score) for h in np_dense] == ref_dense
+
+
+def test_scaffold_sentinel_prefilter_matches_naive_regex_scan(tmp_path: Path) -> None:
+    import re
+
+    from pageground_bench.scaffold import verify_scaffold
+
+    corpus_dir = tmp_path / "prefilter_corpus"
+    export_corpus_parquet([_SyntheticMultiCorpusSource()], corpus_dir)
+    built = load_parquet_corpus(corpus_dir, verify_manifest=True)
+
+    # Probe plain literal, \bword\b, \s*, .{0,5}, alternation, and character class patterns.
+    patterns = [
+        "pagedattention",
+        r"\bsettings\b",
+        r"squeeze\s+theorem",
+        r"fundamental.{0,5}theorem",
+        r"ring attention",
+        r"\bdeepseek\b",
+        r"rfc\s*9298",
+        r"stokes.{0,5}theorem",
+        r"pagedattention|nonexistent",
+        r"h3_[a-z]+_critical",
+    ]
+    naive_hits = {pat: sum(1 for p in built.pages if re.search(pat, p.text, re.IGNORECASE)) for pat in patterns}
+
+    scaffold_path = tmp_path / "prefilter_scaffold.json"
+    tasks = [
+        {
+            "task_id": f"hole-{i}",
+            "suite": "abstention",
+            "split": "dev",
+            "corpus": "docs",
+            "prompt": f"Check pattern {i}?",
+            "expected": {"absent": True, "local_sufficient": False},
+            "negative_verification": {"forbidden_patterns": [pat]},
+        }
+        for i, pat in enumerate(patterns)
+    ]
+    scaffold_path.write_text(json.dumps({"status": "draft_scaffold", "human_verified": False, "tasks": tasks}))
+    report = verify_scaffold(scaffold_path, corpus_dir, include_distractors=False)
+    for item, pat in zip(report.items, patterns, strict=True):
+        assert item.negative_page_hits == naive_hits[pat], f"prefilter mismatch on {pat!r}"
 
 
 def test_scaffold_verification_chart2_and_hf_parquet_staging(tmp_path: Path) -> None:

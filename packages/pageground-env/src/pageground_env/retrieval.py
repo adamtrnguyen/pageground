@@ -365,6 +365,7 @@ def open_corpus_backend(
     mode: BackendMode = "auto",
     verify_manifest: bool = True,
     hybrid: bool = True,
+    built: BuiltCorpus | None = None,
     lancedb_module: Any | None = None,
 ) -> RetrievalBackend:
     """Open a deterministic retrieval backend over a built corpus directory (`Parquet` or optional `LanceDB`)."""
@@ -384,4 +385,6 @@ def open_corpus_backend(
         if mod is not None:
             return LanceDBEnvBackend(lance_dir, lancedb_module=mod)
 
+    if built is not None:
+        return ParquetCorpusBackend(built, hybrid=hybrid)
     return ParquetCorpusBackend.from_corpus_dir(corpus_dir, verify_manifest=verify_manifest, hybrid=hybrid)

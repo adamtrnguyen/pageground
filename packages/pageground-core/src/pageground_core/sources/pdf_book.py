@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import hashlib
-import io
 from dataclasses import dataclass
 from typing import Any
 
@@ -32,33 +31,43 @@ class ExtractedPdf:
     sha256: str
 
 
-def read_pdf_page_labels(pdf_bytes: bytes, page_count: int) -> list[str | None]:
-    """Return exact `/PageLabels` folios via `pypdf`, or `None` per page when absent (never guesses)."""
-    blank: list[str | None] = [None] * page_count
+def _read_doc_page_labels(doc: Any, page_count: int) -> list[str | None]:
+    """Read explicit `/PageLabels` directly from an already-open PyMuPDF document (never guesses)."""
     if page_count <= 0:
         return []
+    blank: list[str | None] = [None] * page_count
     try:
-        from pypdf import PdfReader
-    except ImportError as exc:  # pragma: no cover - installed in ingest/dev extras
-        raise ImportError("Install `pageground-core[ingest]` (`pypdf`) to read PDF page labels.") from exc
-
-    try:
-        reader = PdfReader(io.BytesIO(pdf_bytes))
-        raw_root: Any = reader.trailer.get("/Root")
-        root: Any = raw_root.get_object() if hasattr(raw_root, "get_object") else raw_root
-        # Only trust explicit /PageLabels; otherwise pypdf fabricates 1-based sheet numbers.
-        if not root or "/PageLabels" not in root:
+        catalog = doc.pdf_catalog()
+        if not catalog:
             return blank
-        labels = reader.page_labels
+        key_type, _ = doc.xref_get_key(catalog, "PageLabels")
+        if key_type == "null":
+            return blank
+        out: list[str | None] = []
+        for i in range(page_count):
+            raw_label = doc.load_page(i).get_label()
+            cleaned = str(raw_label).strip() if raw_label else ""
+            out.append(cleaned or None)
+        return out
     except Exception:  # noqa: BLE001 - malformed /PageLabels must not fail the document
         return blank
 
-    out: list[str | None] = []
-    for i in range(page_count):
-        raw_label = labels[i] if i < len(labels) and labels[i] is not None else ""
-        cleaned = str(raw_label).strip()
-        out.append(cleaned or None)
-    return out
+
+def read_pdf_page_labels(pdf_bytes: bytes, page_count: int) -> list[str | None]:
+    """Return exact `/PageLabels` folios via PyMuPDF `get_label()`, or `None` per page when absent (never guesses)."""
+    if page_count <= 0:
+        return []
+    blank: list[str | None] = [None] * page_count
+    try:
+        import pymupdf
+    except ImportError as exc:  # pragma: no cover - installed in ingest/dev extras
+        raise ImportError("Install `pageground-core[ingest]` (`pymupdf`) to read PDF page labels.") from exc
+
+    try:
+        with pymupdf.open(stream=pdf_bytes, filetype="pdf") as doc:
+            return _read_doc_page_labels(doc, page_count)
+    except Exception:  # noqa: BLE001 - malformed PDF bytes must not fail closed callers
+        return blank
 
 
 def _section_end_page(
@@ -147,17 +156,22 @@ def _extract_pdf_toc(doc: Any, page_count: int, labels: list[str | None]) -> tup
     return tuple(toc_entries)
 
 
-def extract_pdf_pages_and_toc(pdf_bytes: bytes, document_id: str) -> ExtractedPdf:
-    """Extract verbatim pages (`pymupdf`), exact `/PageLabels` (`pypdf`), and embedded TOC from PDF bytes."""
+def extract_pdf_pages_and_toc(
+    pdf_bytes: bytes,
+    document_id: str,
+    *,
+    sha256: str | None = None,
+) -> ExtractedPdf:
+    """Extract verbatim pages, exact `/PageLabels` (`get_label()`), and embedded TOC via a single PyMuPDF parse."""
     try:
         import pymupdf
     except ImportError as exc:  # pragma: no cover - installed in ingest/dev extras
         raise ImportError("Install `pageground-core[ingest]` (`pymupdf`) to parse PDF documents.") from exc
 
-    digest = hashlib.sha256(pdf_bytes).hexdigest()
+    digest = sha256 if sha256 is not None else hashlib.sha256(pdf_bytes).hexdigest()
     with pymupdf.open(stream=pdf_bytes, filetype="pdf") as doc:
         page_count = int(doc.page_count)
-        labels = read_pdf_page_labels(pdf_bytes, page_count)
+        labels = _read_doc_page_labels(doc, page_count)
         pages, page_text_by_num = _extract_pdf_pages(doc, document_id, page_count, labels)
         toc_tuple = _extract_pdf_toc(doc, page_count, labels)
 

@@ -3,15 +3,12 @@
 from __future__ import annotations
 
 import hashlib
-import io
 import json
 from pathlib import Path
 
 import pyarrow.parquet as pq
 import pymupdf
 import pytest
-from pypdf import PdfWriter
-from pypdf.constants import PageLabelStyle
 from typer.testing import CliRunner
 
 from pageground_bench.cli import app
@@ -47,19 +44,16 @@ def _build_pdf_bytes(*, with_page_labels: bool = False) -> bytes:
             [1, "Chapter 2: Integration", 3],
         ]
     )
+    if with_page_labels:
+        doc.set_page_labels(
+            [
+                {"startpage": 0, "style": "r", "firstpagenum": 1},
+                {"startpage": 1, "style": "D", "firstpagenum": 1},
+            ]
+        )
     raw = doc.tobytes()
     doc.close()
-
-    if not with_page_labels:
-        return raw
-
-    writer = PdfWriter()
-    writer.append(io.BytesIO(raw))
-    writer.set_page_label(0, 0, style=PageLabelStyle.LOWERCASE_ROMAN)
-    writer.set_page_label(1, 2, style=PageLabelStyle.DECIMAL, start=1)
-    buf = io.BytesIO()
-    writer.write(buf)
-    return buf.getvalue()
+    return raw
 
 
 def test_extract_pdf_pages_and_toc_without_page_labels_returns_none() -> None:

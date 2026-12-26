@@ -163,6 +163,8 @@ ignore_decorators = [
 ignore_names = [
     # [project.scripts] CLI entrypoints (pageground-bench, pageground-env, pageground-serve):
     "main",
+    # PEP 562 lazy package re-export hooks:
+    "__getattr__",
     # Pydantic v2 BaseModel config & OpenEnv framework class attribute:
     "model_config",
     "SUPPORTS_CONCURRENT_SESSIONS",

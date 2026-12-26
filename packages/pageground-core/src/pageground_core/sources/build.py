@@ -69,12 +69,18 @@ def collect_tool_versions() -> dict[str, str]:
         "pageground_core": _pkg_version("pageground-core"),
         "pyarrow": _pkg_version("pyarrow"),
         "pymupdf": _pkg_version("pymupdf"),
-        "pypdf": _pkg_version("pypdf"),
         "python": f"{sys.version_info.major}.{sys.version_info.minor}.{sys.version_info.micro}",
     }
 
 
 def _hash_exported_files(out_dir: Path, output_format: OutputFormat) -> dict[str, dict[str, object]]:
+    if output_format == "parquet":
+        manifest_path = out_dir / "manifest.json"
+        if manifest_path.is_file():
+            raw_manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+            files = raw_manifest.get("files") if isinstance(raw_manifest, Mapping) else None
+            if isinstance(files, Mapping) and all(f"{t}.parquet" in files for t in _ARTIFACT_TABLES):
+                return {f"{t}.parquet": dict(files[f"{t}.parquet"]) for t in _ARTIFACT_TABLES}
     ext = ".parquet" if output_format == "parquet" else ".jsonl"
     digests: dict[str, dict[str, object]] = {}
     for table in _ARTIFACT_TABLES:
@@ -138,6 +144,7 @@ def build_corpus_from_manifest(
     lock_checksums: bool = False,
     chunk_chars: int = 1000,
     overlap_chars: int = 150,
+    max_workers: int | None = None,
     fetch_bytes: FetchBytesFn | None = None,
     lancedb_module: Any | None = None,
 ) -> CorpusBuildReceipt:
@@ -154,7 +161,9 @@ def build_corpus_from_manifest(
         grouped.setdefault(target.source_kind, []).append(target)
 
     corpus_sources: list[ManifestCorpusSource] = [
-        ManifestCorpusSource(kind, grouped[kind], cache) for kind in _SOURCE_ORDER if kind in grouped
+        ManifestCorpusSource(kind, grouped[kind], cache, max_workers=max_workers)
+        for kind in _SOURCE_ORDER
+        if kind in grouped
     ]
 
     exporter = export_corpus_parquet if output_format == "parquet" else export_corpus_bundle

@@ -101,3 +101,71 @@ def test_verl_and_trl_reward_bridge() -> None:
     assert ch_bad["task"] == 0.0
     assert compute_score("abstention", good, gt) > compute_score("abstention", bad, gt)
     assert trl_reward_func([good, bad], [gt, gt]) == [ch_good["scalar"], ch_bad["scalar"]]
+
+
+def test_openenv_session_eviction_and_concurrent_shared_t1_lock() -> None:
+    import concurrent.futures
+
+    bundle = load_sample_bundle(SAMPLE_BUNDLE)
+    client = TestClient(create_app(bundle, max_sessions=8, max_completed_states=4))
+
+    finished_ids: list[str] = []
+    for i in range(10):
+        ep_id = f"ep-{i}"
+        reset = client.post("/reset", json={"task_id": "pg-abstention-001", "episode_id": ep_id})
+        assert reset.status_code == 200
+        step = client.post(
+            "/step",
+            json={
+                "episode_id": ep_id,
+                "tool_name": "submit_answer",
+                "arguments": {"abstain": True, "citations": []},
+            },
+        )
+        assert step.status_code == 200
+        assert step.json()["done"] is True
+        finished_ids.append(ep_id)
+
+    # All finished episodes were evicted from active sessions (0 memory leak).
+    assert client.get("/healthz").json()["active_sessions"] == 0
+    # Most recent completed states remain queryable; older ones past max_completed_states were evicted.
+    assert client.get(f"/state/{finished_ids[-1]}").status_code == 200
+    assert client.get(f"/state/{finished_ids[-1]}").json()["done"] is True
+    assert client.get(f"/state/{finished_ids[0]}").status_code == 404
+    # Post-done /step on a retained completed state remains an idempotent done no-op.
+    post_done = client.post("/step", json={"episode_id": finished_ids[-1], "tool_name": "read_toc"})
+    assert post_done.status_code == 200
+    assert post_done.json()["done"] is True
+
+    # Concurrent shared_t1 reads/writes across 8 threads must not race or raise.
+    def _worker(worker_idx: int) -> bool:
+        ep = client.post("/reset", json={"task_id": "pg-abstention-001", "episode_id": f"conc-{worker_idx}"}).json()[
+            "episode_id"
+        ]
+        r1 = client.post(
+            "/step",
+            json={
+                "episode_id": ep,
+                "tool_name": "search_web_t3",
+                "arguments": {"query": "grammar-masked speculative decoding"},
+            },
+        )
+        r2 = client.post(
+            "/step",
+            json={
+                "episode_id": ep,
+                "tool_name": "search_local",
+                "arguments": {"question": "grammar-masked speculative decoding"},
+            },
+        )
+        r3 = client.post(
+            "/step",
+            json={"episode_id": ep, "tool_name": "submit_answer", "arguments": {"abstain": True, "citations": []}},
+        )
+        return r1.status_code == 200 and r2.status_code == 200 and r3.status_code == 200
+
+    with concurrent.futures.ThreadPoolExecutor(max_workers=8) as pool:
+        results = list(pool.map(_worker, range(8)))
+    assert all(results)
+    assert client.get("/healthz").json()["active_sessions"] == 0
+    assert client.get("/healthz").json()["t1_write_through_docs"] >= 1

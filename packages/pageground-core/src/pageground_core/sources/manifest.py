@@ -5,10 +5,13 @@ from __future__ import annotations
 import hashlib
 import importlib.resources
 import json
+import os
 import re
+import sys
 import tempfile
 import tomllib
 from collections.abc import Iterable, Mapping, Sequence
+from concurrent.futures import ProcessPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Final, Literal, TypeVar
@@ -389,6 +392,72 @@ class DownloadCache:
         )
 
 
+_PARALLEL_MIN_BYTES: Final[int] = 512_000
+_DEFAULT_MAX_WORKERS: Final[int] = 6
+
+
+def _extract_manifest_payload(
+    target: ManifestTarget,
+    payload: bytes,
+    sha256: str,
+) -> tuple[DocumentRecord, tuple[PageRecord, ...], tuple[SectionRecord, ...]]:
+    spdx = validate_open_license(target.spdx_license, document_id=target.target_id)
+    if target.source_kind == "docs":
+        html = payload.decode("utf-8", errors="replace")
+        parsed = parse_html_sections(html, document_id=target.target_id, fallback_title=target.title)
+        doc = DocumentRecord(
+            document_id=target.target_id,
+            corpus=target.corpus,
+            title=target.title,
+            license=spdx,
+            source_url=target.source_url,
+            year=target.year,
+            page_count=max(1, len(parsed.pages)),
+            has_toc=bool(parsed.sections),
+            sha256=sha256,
+        )
+        return doc, parsed.pages, parsed.sections
+
+    extracted = extract_pdf_pages_and_toc(payload, target.target_id, sha256=sha256)
+    doc = DocumentRecord(
+        document_id=target.target_id,
+        corpus=target.corpus,
+        title=target.title,
+        license=spdx,
+        source_url=target.source_url,
+        year=target.year,
+        page_count=extracted.page_count,
+        has_toc=extracted.has_toc,
+        sha256=sha256,
+    )
+    return doc, extracted.pages, extracted.sections
+
+
+def _extract_manifest_from_path(
+    target: ManifestTarget,
+    cache_path: Path,
+    sha256: str,
+) -> tuple[DocumentRecord, tuple[PageRecord, ...], tuple[SectionRecord, ...]]:
+    return _extract_manifest_payload(target, cache_path.read_bytes(), sha256)
+
+
+def _main_module_is_spawnable() -> bool:
+    main_mod = sys.modules.get("__main__")
+    main_file = getattr(main_mod, "__file__", None)
+    return isinstance(main_file, str) and bool(main_file) and main_file != "<stdin>"
+
+
+def _resolve_worker_count(item_count: int, total_bytes: int, max_workers: int | None) -> int:
+    if item_count <= 1 or not _main_module_is_spawnable():
+        return 1
+    if max_workers is not None:
+        return max(1, min(max_workers, item_count))
+    if total_bytes < _PARALLEL_MIN_BYTES:
+        return 1
+    cpu = os.cpu_count() or 1
+    return max(1, min(item_count, cpu, _DEFAULT_MAX_WORKERS))
+
+
 class ManifestCorpusSource(CorpusSource):
     """Manifest-driven `CorpusSource` reading pinned targets through `DownloadCache`."""
 
@@ -397,10 +466,13 @@ class ManifestCorpusSource(CorpusSource):
         source_kind: SourceKind,
         targets: Sequence[ManifestTarget],
         cache: DownloadCache,
+        *,
+        max_workers: int | None = None,
     ) -> None:
         self._source_kind = source_kind
         self._targets = tuple(targets)
         self._cache = cache
+        self._max_workers = max_workers
         self.fetch_receipts: list[dict[str, object]] = []
         self.cache_hits = 0
         self.cache_misses = 0
@@ -412,10 +484,11 @@ class ManifestCorpusSource(CorpusSource):
     def planned_targets(self) -> tuple[PlannedTarget, ...]:
         return tuple(t.to_planned_target() for t in self._targets)
 
-    def iter_documents(self) -> Iterable[tuple[DocumentRecord, Sequence[PageRecord], Sequence[SectionRecord]]]:
+    def _fetch_all_targets(self) -> list[tuple[ManifestTarget, CachedFetchResult]]:
         self.fetch_receipts = []
         self.cache_hits = 0
         self.cache_misses = 0
+        fetched_items: list[tuple[ManifestTarget, CachedFetchResult]] = []
         for target in self._targets:
             spdx = validate_open_license(target.spdx_license, document_id=target.target_id)
             fetched = self._cache.get(target)
@@ -440,32 +513,21 @@ class ManifestCorpusSource(CorpusSource):
                     "checksum_locked": fetched.checksum_locked,
                 }
             )
-            if target.source_kind == "docs":
-                html = fetched.payload.decode("utf-8", errors="replace")
-                parsed = parse_html_sections(html, document_id=target.target_id, fallback_title=target.title)
-                doc = DocumentRecord(
-                    document_id=target.target_id,
-                    corpus=target.corpus,
-                    title=target.title,
-                    license=spdx,
-                    source_url=target.source_url,
-                    year=target.year,
-                    page_count=max(1, len(parsed.pages)),
-                    has_toc=bool(parsed.sections),
-                    sha256=fetched.sha256,
-                )
-                yield doc, parsed.pages, parsed.sections
-            else:
-                extracted = extract_pdf_pages_and_toc(fetched.payload, target.target_id)
-                doc = DocumentRecord(
-                    document_id=target.target_id,
-                    corpus=target.corpus,
-                    title=target.title,
-                    license=spdx,
-                    source_url=target.source_url,
-                    year=target.year,
-                    page_count=extracted.page_count,
-                    has_toc=extracted.has_toc,
-                    sha256=fetched.sha256,
-                )
-                yield doc, extracted.pages, extracted.sections
+            fetched_items.append((target, fetched))
+        return fetched_items
+
+    def iter_documents(self) -> Iterable[tuple[DocumentRecord, Sequence[PageRecord], Sequence[SectionRecord]]]:
+        fetched_items = self._fetch_all_targets()
+        total_bytes = sum(fetched.bytes_len for _, fetched in fetched_items)
+        workers = _resolve_worker_count(len(fetched_items), total_bytes, self._max_workers)
+        if workers <= 1:
+            for target, fetched in fetched_items:
+                yield _extract_manifest_payload(target, fetched.payload, fetched.sha256)
+            return
+        with ProcessPoolExecutor(max_workers=workers) as pool:
+            futures = [
+                pool.submit(_extract_manifest_from_path, target, fetched.cache_path, fetched.sha256)
+                for target, fetched in fetched_items
+            ]
+            for fut in futures:
+                yield fut.result()

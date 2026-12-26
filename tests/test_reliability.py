@@ -118,3 +118,114 @@ def test_summarize_calibration_and_mondrian_sgr_bounds() -> None:
     assert by_slice["books"].risk_upper_bound is not None
     assert by_slice["books"].risk_upper_bound > 0.70
     assert by_slice["papers"].empirical_risk == pytest.approx(0.5)
+
+
+def _naive_calibrate_corpus(
+    rows: list[object],
+    *,
+    target_risk: float,
+    confidence: float,
+    fallback_accept: float = 0.65,
+    fallback_reject: float = 0.25,
+) -> tuple[float, float, int, int, float | None, float | None]:
+    from pageground_core.abstention import CalibrationObservation
+
+    typed = [r for r in rows if isinstance(r, CalibrationObservation)]
+    cands = sorted({round(r.score, 6) for r in typed})
+    chosen_thr: float | None = None
+    chosen_b = None
+    for thr in cands:
+        b = mondrian_sgr_bounds(
+            [r.corpus for r in typed],
+            [r.score >= thr for r in typed],
+            [not r.sufficient for r in typed],
+            confidence=confidence,
+        )[0]
+        if b.risk_upper_bound is not None and b.risk_upper_bound <= target_risk:
+            chosen_thr, chosen_b = thr, b
+            break
+    if chosen_thr is None or chosen_b is None:
+        chosen_b = mondrian_sgr_bounds(
+            [r.corpus for r in typed],
+            [r.score >= fallback_accept for r in typed],
+            [not r.sufficient for r in typed],
+            confidence=confidence,
+        )[0]
+        chosen_thr = min(1.0, max(fallback_accept, max(cands) + 1e-6) if cands else fallback_accept)
+    neg = sorted(r.score for r in typed if not r.sufficient)
+    rej = (
+        max(0.0, min(fallback_reject, chosen_thr - 1e-3))
+        if not neg
+        else max(0.0, min(chosen_thr - 1e-3, neg[len(neg) // 2]))
+    )
+    return (
+        round(chosen_thr, 6),
+        round(rej, 6),
+        chosen_b.n_accepted,
+        chosen_b.n_errors,
+        chosen_b.empirical_risk,
+        chosen_b.risk_upper_bound,
+    )
+
+
+def test_calibrate_mondrian_gate_exact_parity() -> None:
+    import random
+
+    from pageground_core.abstention import CalibrationObservation, calibrate_mondrian_gate
+
+    rng = random.Random(123)
+    # Include unrounded >6-decimal scores where round(score, 6) > score, ties, and multi-corpus slices.
+    obs: list[CalibrationObservation] = [
+        CalibrationObservation("books", 0.5000006, True),
+        CalibrationObservation("books", 0.5000004, False),
+    ]
+    for _ in range(120):
+        sc = rng.random()
+        obs.extend(
+            (
+                CalibrationObservation("books", sc, sc > 0.45 or rng.random() < 0.1),
+                CalibrationObservation("papers", sc, sc > 0.75),
+            )
+        )
+
+    by_corpus: dict[str, list[object]] = {}
+    for item in obs:
+        by_corpus.setdefault(item.corpus, []).append(item)
+
+    for target_risk, conf in ((0.05, 0.95), (0.20, 0.95), (0.01, 0.95), (0.15, 0.40)):
+        got = calibrate_mondrian_gate(obs, target_risk=target_risk, confidence=conf)
+        for corpus, rows in sorted(by_corpus.items()):
+            expected = _naive_calibrate_corpus(rows, target_risk=target_risk, confidence=conf)
+            entry = got.by_corpus[corpus]
+            actual = (
+                entry.accept_threshold,
+                entry.reject_threshold,
+                entry.bound.n_accepted,
+                entry.bound.n_errors,
+                entry.bound.empirical_risk,
+                entry.bound.risk_upper_bound,
+            )
+            assert actual == expected, f"mismatch for {corpus} target={target_risk} conf={conf}"
+
+
+def test_evaluate_calibration_exact_parity() -> None:
+    import math
+    import random
+
+    rng = random.Random(456)
+    probs = [0.0, 0.5, 0.5, 1.0, *(rng.random() for _ in range(200))]
+    labels = [p > 0.55 if i % 5 else (p < 0.4) for i, p in enumerate(probs)]
+    got_ev = evaluate_calibration(probs, labels, target_tpr=0.95, max_fpr=0.05)
+
+    pos = sorted(p for p, y in zip(probs, labels, strict=True) if y)
+    neg = sorted(p for p, y in zip(probs, labels, strict=True) if not y)
+    needed = max(1, math.ceil(0.95 * len(pos)))
+    ref_thr = pos[max(0, len(pos) - needed)]
+    ref_fpr = sum(1 for p in neg if p >= ref_thr) / len(neg)
+    ref_rec = 0.0
+    for cand in sorted(set(probs), reverse=True):
+        if sum(1 for p in neg if p >= cand) / len(neg) <= 0.05:
+            ref_rec = max(ref_rec, sum(1 for p in pos if p >= cand) / len(pos))
+    assert got_ev.threshold_at_95_tpr == round(ref_thr, 4)
+    assert got_ev.fpr_at_95_tpr == round(ref_fpr, 4)
+    assert got_ev.recall_at_5_fpr == round(ref_rec, 4)
