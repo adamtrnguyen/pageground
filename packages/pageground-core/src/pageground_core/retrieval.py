@@ -304,7 +304,7 @@ class ParquetChunkIndex:
         lex_ids, lex_tfs, chunk_offsets, chunk_buckets, chunk_counts, subword_df, total_len = self._index_chunks(
             effective_chunks, build_dense_proxy
         )
-        self._avgdl = (total_len / len(self._metas)) if self._metas else 1.0
+        self._avgdl = (total_len / len(self._metas)) if total_len > 0 else 1.0
         self._finalize_lexical(lex_ids, lex_tfs)
         lex_ids.clear()
         lex_tfs.clear()

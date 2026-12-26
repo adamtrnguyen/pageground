@@ -394,7 +394,7 @@ def _compute_ece(probs: Sequence[float], y_float: Sequence[float], num_bins: int
     sum_p = [0.0] * num_bins
     sum_y = [0.0] * num_bins
     for p, y in zip(probs, y_float, strict=True):
-        if p < 0.0 or p > 1.0:
+        if not (0.0 <= p <= 1.0):
             continue
         b = num_bins - 1 if p == 1.0 else min(num_bins - 1, int(p * num_bins))
         while b > 0 and p < b / num_bins:

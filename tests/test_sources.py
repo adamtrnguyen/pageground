@@ -87,6 +87,68 @@ def test_extract_pdf_pages_and_toc_with_explicit_page_labels() -> None:
     assert extracted.sections[1].anchor == "toc-2-p2"
 
 
+def test_read_pdf_page_labels_pdf17_spec_edge_cases() -> None:
+    """PG-P1-2: Verify PDF 1.7 §12.4.2 /PageLabels parsing across tricky spec-valid dicts and number trees."""
+    from pageground_core.sources import read_pdf_page_labels
+
+    def _pdf_with_nums(n_pages: int, nums: str, *, indirect: bool = False) -> bytes:
+        doc = pymupdf.open()
+        for _ in range(n_pages):
+            doc.new_page()
+        catalog = doc.pdf_catalog()
+        if indirect:
+            xref = doc.get_new_xref()
+            doc.update_object(xref, f"<</Nums[{nums}]>>")
+            doc.xref_set_key(catalog, "PageLabels", f"{xref} 0 R")
+        else:
+            doc.xref_set_key(catalog, "PageLabels", f"<</Nums[{nums}]>>")
+        raw = doc.tobytes()
+        doc.close()
+        return raw
+
+    cases: list[tuple[str, int, str, list[str | None]]] = [
+        ("type_key", 3, "0<</Type/PageLabel/S/D>>", ["1", "2", "3"]),
+        ("type_key_prefix", 3, "0<</Type/PageLabel/S/D/P(B-)>>", ["B-1", "B-2", "B-3"]),
+        ("slash_prefix", 3, "0<</S/D/P(A/B-)>>", ["A/B-1", "A/B-2", "A/B-3"]),
+        ("utf16_hex_prefix", 3, "0<</S/D/P<FEFF00410070007000200041>>>", ["App A1", "App A2", "App A3"]),
+        ("escaped_parens", 3, r"0<</S/D/P(\(x\) )>>", ["(x) 1", "(x) 2", "(x) 3"]),
+        ("prefix_only", 3, "0<</P(Cover)>>1<</S/D>>", ["Cover", "1", "2"]),
+        ("non_zero_start", 4, "2<</S/D>>", ["1", "2", "1", "2"]),
+        ("malformed", 3, "0 7", [None, None, None]),
+    ]
+    for name, n_pages, nums, expected in cases:
+        for indirect in (False, True):
+            got = read_pdf_page_labels(_pdf_with_nums(n_pages, nums, indirect=indirect), n_pages)
+            assert got == expected, f"{name} (indirect={indirect}): got {got!r}, want {expected!r}"
+
+    # PDF 1.7 §12.4.2 uppercase letters repeat past 26: Z -> AA, BB, CC, DD (never AB).
+    alpha30 = read_pdf_page_labels(_pdf_with_nums(30, "0<</S/A>>"), 30)
+    assert alpha30[25:30] == ["Z", "AA", "BB", "CC", "DD"]
+
+    # /Kids number tree + indirect rule dict.
+    kids_doc = pymupdf.open()
+    for _ in range(4):
+        kids_doc.new_page()
+    k1 = kids_doc.get_new_xref()
+    kids_doc.update_object(k1, "<</Limits[0 0]/Nums[0<</S/r>>]>>")
+    k2 = kids_doc.get_new_xref()
+    kids_doc.update_object(k2, "<</Limits[2 2]/Nums[2<</S/D>>]>>")
+    kids_doc.xref_set_key(kids_doc.pdf_catalog(), "PageLabels", f"<</Kids[{k1} 0 R {k2} 0 R]>>")
+    kids_bytes = kids_doc.tobytes()
+    kids_doc.close()
+    assert read_pdf_page_labels(kids_bytes, 4) == ["i", "ii", "1", "2"]
+
+    ind_doc = pymupdf.open()
+    for _ in range(3):
+        ind_doc.new_page()
+    rule_xref = ind_doc.get_new_xref()
+    ind_doc.update_object(rule_xref, "<</S/D/P(Z-)>>")
+    ind_doc.xref_set_key(ind_doc.pdf_catalog(), "PageLabels", f"<</Nums[0 {rule_xref} 0 R]>>")
+    ind_bytes = ind_doc.tobytes()
+    ind_doc.close()
+    assert read_pdf_page_labels(ind_bytes, 3) == ["Z-1", "Z-2", "Z-3"]
+
+
 def test_openstax_source_offline_and_license_gate() -> None:
     pdf_bytes = _build_pdf_bytes(with_page_labels=True)
     seen_urls: list[str] = []

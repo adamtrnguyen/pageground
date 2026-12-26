@@ -459,3 +459,44 @@ def test_parse_html_sections_large_rfc_scale_avoids_quadratic_tag_hashing() -> N
     assert parsed.sections[249].anchor == "section-250"
     assert "stateless request" in parsed.sections[0].text
     assert "Specification Section 1" not in parsed.sections[0].text
+
+
+def test_build_corpus_defaults_to_single_worker_safe_for_unguarded_scripts(tmp_path: Path) -> None:
+    """PG-P1-3: Library API defaults to max_workers=1 so unguarded scripts never re-execute via macOS spawn."""
+    import inspect
+    import subprocess
+    import sys
+
+    sig = inspect.signature(build_corpus_from_manifest)
+    assert sig.parameters["max_workers"].default == 1
+
+    # Run a real unguarded script (no `if __name__ == "__main__":`) over >512 KB cached PDFs.
+    big_pdf = _make_pdf("Large Textbook " + ("content " * 500))
+    manifest_toml = tmp_path / "m.toml"
+    manifest_toml.write_text(
+        'schema_version = "1"\nmanifest_id = "spawn-guard"\ndescription = "test"\n\n'
+        '[[targets]]\ntarget_id = "b1"\nsource_kind = "openstax"\ncorpus = "books"\n'
+        'title = "B1"\nspdx_license = "CC-BY-4.0"\ntier = "full"\n'
+        'url = "https://example.org/b1.pdf"\nsource_url = "https://example.org/b1"\nsha256 = ""\n\n'
+        '[[targets]]\ntarget_id = "b2"\nsource_kind = "openstax"\ncorpus = "books"\n'
+        'title = "B2"\nspdx_license = "CC-BY-4.0"\ntier = "full"\n'
+        'url = "https://example.org/b2.pdf"\nsource_url = "https://example.org/b2"\nsha256 = ""\n',
+        encoding="utf-8",
+    )
+    cache_dir = tmp_path / "cache" / "openstax"
+    cache_dir.mkdir(parents=True)
+    for tid in ("b1", "b2"):
+        (cache_dir / f"{tid}.pdf").write_bytes(big_pdf)
+    out_dir = tmp_path / "out"
+    script = tmp_path / "unguarded_runner.py"
+    script.write_text(
+        "from pathlib import Path\n"
+        "from pageground_core.sources import build_corpus_from_manifest\n"
+        f"r = build_corpus_from_manifest(manifest_path=Path({str(manifest_toml)!r}), "
+        f"out_dir=Path({str(out_dir)!r}), cache_dir=Path({str(tmp_path / 'cache')!r}))\n"
+        "print('BUILD_OK', r.build_sha256)\n",
+        encoding="utf-8",
+    )
+    proc = subprocess.run([sys.executable, str(script)], capture_output=True, text=True, check=True)
+    lines = [line for line in proc.stdout.splitlines() if line.startswith("BUILD_OK ")]
+    assert len(lines) == 1, f"expected 1 execution, got {lines!r} (stderr={proc.stderr!r})"

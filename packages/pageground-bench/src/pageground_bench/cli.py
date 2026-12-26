@@ -134,15 +134,19 @@ def _execute_build_corpus(
     dry_run: bool,
     lock_checksums: bool,
     build_index: bool,
+    workers: int | None,
     fetch_bytes: FetchBytesFn | None,
     lancedb_module: Any | None,
 ) -> None:
+    import os
+
     from pageground_core.schema import LicenseViolationError
     from pageground_core.sources import ChecksumMismatchError, build_corpus_from_manifest, load_corpus_manifest
 
     prof = _parse_profile(profile)
     fmt = _parse_format(output_format)
     src = _parse_source(source)
+    resolved_workers = workers if workers is not None else (1 if prof == "smoke" else min(os.cpu_count() or 1, 6))
 
     try:
         loaded_manifest = load_corpus_manifest(manifest)
@@ -175,6 +179,7 @@ def _execute_build_corpus(
             output_format=fmt,
             build_index=build_index,
             lock_checksums=lock_checksums,
+            max_workers=resolved_workers,
             fetch_bytes=fetch_bytes,
             lancedb_module=lancedb_module,
         )
@@ -454,6 +459,12 @@ def create_app(
             "--build-index",
             help="Build an optional frozen LanceDB table at `<out-dir>/index.lance` (requires `lancedb` extra).",
         ),
+        workers: int | None = typer.Option(
+            None,
+            "--workers",
+            min=1,
+            help="Optional worker process count for PDF/HTML extraction (defaults to auto for full, 1 for smoke).",
+        ),
     ) -> None:
         """Build a reproducible open-license `pageground-corpus` bundle (dry-run by default)."""
         _execute_build_corpus(
@@ -467,6 +478,7 @@ def create_app(
             dry_run=dry_run,
             lock_checksums=lock_checksums,
             build_index=build_index,
+            workers=workers,
             fetch_bytes=fetch_bytes,
             lancedb_module=lancedb_module,
         )

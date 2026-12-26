@@ -5,7 +5,6 @@ from __future__ import annotations
 import hashlib
 import importlib.resources
 import json
-import os
 import re
 import sys
 import tempfile
@@ -392,10 +391,6 @@ class DownloadCache:
         )
 
 
-_PARALLEL_MIN_BYTES: Final[int] = 512_000
-_DEFAULT_MAX_WORKERS: Final[int] = 6
-
-
 def _extract_manifest_payload(
     target: ManifestTarget,
     payload: bytes,
@@ -447,15 +442,10 @@ def _main_module_is_spawnable() -> bool:
     return isinstance(main_file, str) and bool(main_file) and main_file != "<stdin>"
 
 
-def _resolve_worker_count(item_count: int, total_bytes: int, max_workers: int | None) -> int:
-    if item_count <= 1 or not _main_module_is_spawnable():
+def _resolve_worker_count(item_count: int, max_workers: int) -> int:
+    if max_workers <= 1 or item_count <= 1 or not _main_module_is_spawnable():
         return 1
-    if max_workers is not None:
-        return max(1, min(max_workers, item_count))
-    if total_bytes < _PARALLEL_MIN_BYTES:
-        return 1
-    cpu = os.cpu_count() or 1
-    return max(1, min(item_count, cpu, _DEFAULT_MAX_WORKERS))
+    return min(max_workers, item_count)
 
 
 class ManifestCorpusSource(CorpusSource):
@@ -467,12 +457,12 @@ class ManifestCorpusSource(CorpusSource):
         targets: Sequence[ManifestTarget],
         cache: DownloadCache,
         *,
-        max_workers: int | None = None,
+        max_workers: int = 1,
     ) -> None:
         self._source_kind = source_kind
         self._targets = tuple(targets)
         self._cache = cache
-        self._max_workers = max_workers
+        self._max_workers = max(1, max_workers)
         self.fetch_receipts: list[dict[str, object]] = []
         self.cache_hits = 0
         self.cache_misses = 0
@@ -518,8 +508,7 @@ class ManifestCorpusSource(CorpusSource):
 
     def iter_documents(self) -> Iterable[tuple[DocumentRecord, Sequence[PageRecord], Sequence[SectionRecord]]]:
         fetched_items = self._fetch_all_targets()
-        total_bytes = sum(fetched.bytes_len for _, fetched in fetched_items)
-        workers = _resolve_worker_count(len(fetched_items), total_bytes, self._max_workers)
+        workers = _resolve_worker_count(len(fetched_items), self._max_workers)
         if workers <= 1:
             for target, fetched in fetched_items:
                 yield _extract_manifest_payload(target, fetched.payload, fetched.sha256)

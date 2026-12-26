@@ -229,3 +229,7 @@ def test_evaluate_calibration_exact_parity() -> None:
     assert got_ev.threshold_at_95_tpr == round(ref_thr, 4)
     assert got_ev.fpr_at_95_tpr == round(ref_fpr, 4)
     assert got_ev.recall_at_5_fpr == round(ref_rec, 4)
+
+    # P2 bonus: NaN probabilities must not crash int(p * num_bins) in _compute_ece.
+    nan_ev = evaluate_calibration([0.9, float("nan"), 0.1], [True, True, False])
+    assert nan_ev.n == 3

@@ -571,6 +571,30 @@ def test_scaffold_sentinel_prefilter_matches_naive_regex_scan(tmp_path: Path) ->
         assert item.negative_page_hits == naive_hits[pat], f"prefilter mismatch on {pat!r}"
 
 
+def test_parquet_chunk_index_non_ascii_zero_token_corpus() -> None:
+    """PG-P1-1: Non-empty CJK/Cyrillic corpora with 0 ASCII tokens must not divide by zero."""
+    from pageground_core.retrieval import ParquetChunkIndex
+
+    cases = [
+        ("cjk-doc", "数学", "定理の証明"),
+        ("cyr-doc", "Война и мир", "Все счастливые семьи"),
+    ]
+    for doc_id, title, text in cases:
+        doc = DocumentRecord(
+            document_id=doc_id,
+            corpus="books",
+            title=title,
+            license="CC-BY-4.0",
+            source_url="https://example.org/doc",
+        )
+        chunk = ChunkRecord(chunk_id=f"{doc_id}-c1", document_id=doc_id, corpus="books", text=text, pdf_page=1)
+        for use_numpy in (False, True):
+            idx = ParquetChunkIndex([doc], [], [], [chunk], use_numpy=use_numpy)
+            assert idx.search_lexical("hello") == []
+            assert idx.search_dense_proxy("hello") == []
+            assert idx.search_hybrid("hello").ranked_hits == ()
+
+
 def test_scaffold_verification_chart2_and_hf_parquet_staging(tmp_path: Path) -> None:
     corpus_dir = tmp_path / "corpus"
     export_corpus_parquet([_SyntheticMultiCorpusSource()], corpus_dir)

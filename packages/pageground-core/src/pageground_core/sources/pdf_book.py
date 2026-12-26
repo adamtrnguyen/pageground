@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from pageground_core.schema import PageRecord, SectionRecord
+from pageground_core.sources.pdf_labels import read_doc_page_labels
 
 
 @dataclass(frozen=True)
@@ -31,30 +32,8 @@ class ExtractedPdf:
     sha256: str
 
 
-def _read_doc_page_labels(doc: Any, page_count: int) -> list[str | None]:
-    """Read explicit `/PageLabels` directly from an already-open PyMuPDF document (never guesses)."""
-    if page_count <= 0:
-        return []
-    blank: list[str | None] = [None] * page_count
-    try:
-        catalog = doc.pdf_catalog()
-        if not catalog:
-            return blank
-        key_type, _ = doc.xref_get_key(catalog, "PageLabels")
-        if key_type == "null":
-            return blank
-        out: list[str | None] = []
-        for i in range(page_count):
-            raw_label = doc.load_page(i).get_label()
-            cleaned = str(raw_label).strip() if raw_label else ""
-            out.append(cleaned or None)
-        return out
-    except Exception:  # noqa: BLE001 - malformed /PageLabels must not fail the document
-        return blank
-
-
 def read_pdf_page_labels(pdf_bytes: bytes, page_count: int) -> list[str | None]:
-    """Return exact `/PageLabels` folios via PyMuPDF `get_label()`, or `None` per page when absent (never guesses)."""
+    """Return exact PDF 1.7 §12.4.2 `/PageLabels` folios via PyMuPDF xrefs, or `None` when absent (never guesses)."""
     if page_count <= 0:
         return []
     blank: list[str | None] = [None] * page_count
@@ -65,7 +44,7 @@ def read_pdf_page_labels(pdf_bytes: bytes, page_count: int) -> list[str | None]:
 
     try:
         with pymupdf.open(stream=pdf_bytes, filetype="pdf") as doc:
-            return _read_doc_page_labels(doc, page_count)
+            return read_doc_page_labels(doc, page_count)
     except Exception:  # noqa: BLE001 - malformed PDF bytes must not fail closed callers
         return blank
 
@@ -171,7 +150,7 @@ def extract_pdf_pages_and_toc(
     digest = sha256 if sha256 is not None else hashlib.sha256(pdf_bytes).hexdigest()
     with pymupdf.open(stream=pdf_bytes, filetype="pdf") as doc:
         page_count = int(doc.page_count)
-        labels = _read_doc_page_labels(doc, page_count)
+        labels = read_doc_page_labels(doc, page_count)
         pages, page_text_by_num = _extract_pdf_pages(doc, document_id, page_count, labels)
         toc_tuple = _extract_pdf_toc(doc, page_count, labels)
 

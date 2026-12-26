@@ -144,7 +144,7 @@ def build_corpus_from_manifest(
     lock_checksums: bool = False,
     chunk_chars: int = 1000,
     overlap_chars: int = 150,
-    max_workers: int | None = None,
+    max_workers: int = 1,
     fetch_bytes: FetchBytesFn | None = None,
     lancedb_module: Any | None = None,
 ) -> CorpusBuildReceipt:
