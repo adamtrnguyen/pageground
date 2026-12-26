@@ -7,10 +7,25 @@ import math
 import re
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
+from typing import Final
 
 from pageground_core.schema import BenchTask, RewardChannels, TieredCostConfig, coerce_int
 
+PROVENANCE_SCORER_VERSION: Final[str] = "2"
+
 PageLookup = Callable[[str, int], str]
+
+__all__ = [
+    "PROVENANCE_SCORER_VERSION",
+    "PageLookup",
+    "TaskScore",
+    "extract_last_json_object",
+    "gdpo_channel_advantages",
+    "quote_found",
+    "resolve_doc_id",
+    "score_task",
+    "tokenize_words",
+]
 
 _JSON_BLOCK_RE = re.compile(r"```(?:json)?\s*(\{.*?\})\s*```", re.DOTALL)
 _THINK_RE = re.compile(r"<think>.*?</think>", re.DOTALL)
@@ -163,21 +178,30 @@ def _score_coverage(
     want_covered = bool(expected.get("covered", True))
     got_covered = answer.get("covered")
     cits = _extract_mapping_list(answer.get("citations"))
+    covered_ok = got_covered is want_covered
+
+    if not want_covered:
+        hallucinated = bool(cits)
+        prov = 0.0 if hallucinated else 1.0
+        task = 1.0 if covered_ok else 0.0
+        passed = covered_ok and not hallucinated
+        channels = RewardChannels(1.0, prov, task, cost_score)
+        return TaskScore(
+            score=1.0 if passed else 0.0,
+            passed=passed,
+            channels=channels,
+            explanation=f"covered={got_covered} (expected False), fabricated_citations={len(cits)}",
+            details={"covered": got_covered, "fabricated_citations": len(cits)},
+        )
+
     verified = [quote_found(c, lookup_page) for c in cits]
     answering_pages = expected.get("answering_pages")
     expected_pairs = answering_pages if isinstance(answering_pages, list) else []
     hits_answering = any(_is_expected_page(expected_pairs, c) for c in cits)
-
     all_quotes_ok = bool(verified) and all(verified)
-    covered_ok = got_covered is want_covered
-    if want_covered:
-        prov = (sum(verified) / len(verified)) if verified else 0.0
-        task = 1.0 if (covered_ok and hits_answering) else 0.0
-        passed = covered_ok and all_quotes_ok and hits_answering
-    else:
-        prov = 0.0 if cits else 1.0
-        task = 1.0 if covered_ok else 0.0
-        passed = covered_ok
+    prov = (sum(verified) / len(verified)) if verified else 0.0
+    task = 1.0 if (covered_ok and hits_answering) else 0.0
+    passed = covered_ok and all_quotes_ok and hits_answering
     channels = RewardChannels(1.0, prov, task, cost_score)
     return TaskScore(
         score=1.0 if passed else 0.0,
@@ -238,9 +262,11 @@ def _score_factcheck(
 
 
 def _section_quote_ok(answer: Mapping[str, object], lookup_page: PageLookup) -> bool:
-    raw_quote = answer.get("quote")
-    if not isinstance(raw_quote, str) or not raw_quote.strip():
+    if "quote" not in answer or answer["quote"] is None:
         return True
+    raw_quote = answer["quote"]
+    if not isinstance(raw_quote, str) or not raw_quote.strip():
+        return False
     return quote_found(answer, lookup_page)
 
 
@@ -353,7 +379,7 @@ def score_task(
             passed=False,
             channels=RewardChannels(0.0, 0.0, 0.0, cost_score),
             explanation="no parsable JSON object in reply",
-            details={"parse_error": True},
+            details={"scorer_version": PROVENANCE_SCORER_VERSION, "parse_error": True},
         )
 
     scorers = {
@@ -363,7 +389,14 @@ def score_task(
         "section": _score_section,
         "syntopical": _score_syntopical,
     }
-    return scorers[task.suite](parsed, task.expected, lookup_page, cost_score)
+    graded = scorers[task.suite](parsed, task.expected, lookup_page, cost_score)
+    return TaskScore(
+        score=graded.score,
+        passed=graded.passed,
+        channels=graded.channels,
+        explanation=graded.explanation,
+        details={"scorer_version": PROVENANCE_SCORER_VERSION, **graded.details},
+    )
 
 
 def _zscore_column(values: Sequence[float], eps: float) -> list[float]:

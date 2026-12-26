@@ -24,7 +24,7 @@ from pageground_core.corpus import (
 from pageground_core.schema import ChunkRecord, DocumentRecord, PageRecord, SectionRecord
 from pageground_env.app import create_app as create_env_app
 from pageground_env.retrieval import LanceDBEnvBackend, ParquetCorpusBackend, open_corpus_backend
-from tests.fakes import FakeLanceDBModule
+from tests.fakes import FakeLanceDBModule, FakeMatchQuery
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 
@@ -395,6 +395,101 @@ def test_parquet_and_lancedb_backends_in_openenv_and_inspect(tmp_path: Path) -> 
 
     with pytest.raises(ImportError, match="lancedb"):
         LanceDBEnvBackend(corpus_dir / "index.lance")
+
+
+def test_lancedb_env_backend_match_query_missing_fts_and_operator_queries(tmp_path: Path) -> None:
+    corpus_dir = tmp_path / "fts_corpus"
+    export_corpus_parquet([_SyntheticMultiCorpusSource()], corpus_dir)
+    operator_query = 'HTTP/3: error (H3_CLOSED_CRITICAL_STREAM) AND "control" -bogus OR foo'
+
+    # 1. With `lancedb.query.MatchQuery` available: uses MatchQuery and survives strict FTS operator checks.
+    fake_with_mq = FakeLanceDBModule(with_query_module=True, strict_fts_syntax=True)
+    build_lancedb_index(corpus_dir, corpus_dir / "index.lance", lancedb_module=fake_with_mq)
+    backend_mq = open_corpus_backend(corpus_dir, mode="lancedb", lancedb_module=fake_with_mq)
+    assert isinstance(backend_mq, LanceDBEnvBackend)
+    assert backend_mq.has_text_index() is True
+
+    hits_mq = backend_mq.search(operator_query, corpus="docs", k=2)
+    assert hits_mq
+    assert hits_mq[0].document_id == "doc-http3-spec"
+    chunks_tbl = fake_with_mq.last_connection.tables["chunks"]
+    assert chunks_tbl.search_calls
+    first_q, first_type = chunks_tbl.search_calls[-1]
+    assert first_type == "fts"
+    assert isinstance(first_q, FakeMatchQuery)
+    assert first_q.column == "text"
+    assert first_q.query == operator_query
+
+    # Punctuation-only query returns [] cleanly without issuing an FTS query.
+    calls_before = len(chunks_tbl.search_calls)
+    assert backend_mq.search(': ( ) " - /', k=2) == []
+    assert len(chunks_tbl.search_calls) == calls_before
+
+    # 2. Without `lancedb.query`: sanitizes FTS operators & syntax chars so strict FTS never crashes or injects ops.
+    fake_no_mq = FakeLanceDBModule(with_query_module=False, strict_fts_syntax=True)
+    build_lancedb_index(corpus_dir, corpus_dir / "no_mq.lance", lancedb_module=fake_no_mq)
+    backend_sanitized = LanceDBEnvBackend(corpus_dir / "no_mq.lance", lancedb_module=fake_no_mq)
+    hits_san = backend_sanitized.search(operator_query, corpus="docs", k=2)
+    assert hits_san
+    assert hits_san[0].document_id == "doc-http3-spec"
+    san_q, san_type = fake_no_mq.last_connection.tables["chunks"].search_calls[-1]
+    assert san_type == "fts"
+    assert isinstance(san_q, str)
+    for forbidden in (":", "(", ")", '"', "-", "/", " AND ", " OR "):
+        assert forbidden not in san_q
+
+    # 3. Missing FTS index returns [] cleanly rather than crashing on FTS search.
+    fake_no_fts = FakeLanceDBModule(with_query_module=True, strict_fts_syntax=True)
+    conn = fake_no_fts.connect(str(tmp_path / "no_fts.lance"))
+    no_fts_tbl = conn.create_table(
+        "chunks",
+        [{"document_id": "d1", "corpus": "docs", "title": "T", "pdf_page": 1, "text": "PagedAttention blocks"}],
+    )
+    backend_no_fts = LanceDBEnvBackend(tmp_path / "no_fts.lance", lancedb_module=fake_no_fts)
+    assert backend_no_fts.has_text_index() is False
+    assert backend_no_fts.search("PagedAttention", k=3) == []
+    assert no_fts_tbl.search_calls == []
+
+    # 4. Lightweight fake table exposing neither `list_indices` nor `fts_columns` remains supported.
+    class _MinimalQuery:
+        def __init__(self, rows: list[dict[str, object]]) -> None:
+            self._rows = rows
+
+        def where(self, _expr: str, prefilter: bool = True) -> _MinimalQuery:
+            del prefilter
+            return self
+
+        def limit(self, n: int) -> _MinimalQuery:
+            self._rows = self._rows[:n]
+            return self
+
+        def to_list(self) -> list[dict[str, object]]:
+            return self._rows
+
+    class _MinimalTable:
+        def search(self, query_text: object = None, query_type: str | None = None) -> _MinimalQuery:
+            assert isinstance(query_text, str)
+            assert query_type == "fts"
+            return _MinimalQuery(
+                [{"document_id": "min-1", "corpus": "docs", "title": "Min", "pdf_page": 1, "text": query_text}]
+            )
+
+    class _MinimalConn:
+        def list_tables(self) -> list[str]:
+            return ["chunks"]
+
+        def open_table(self, _name: str) -> _MinimalTable:
+            return _MinimalTable()
+
+    class _MinimalLance:
+        def connect(self, _path: str) -> _MinimalConn:
+            return _MinimalConn()
+
+    minimal_backend = LanceDBEnvBackend(tmp_path / "minimal.lance", lancedb_module=_MinimalLance())
+    assert minimal_backend.has_text_index() is True
+    min_hits = minimal_backend.search("alpha AND beta:gamma", k=1)
+    assert len(min_hits) == 1
+    assert min_hits[0].document_id == "min-1"
 
 
 def _ref_subword_features(text: str) -> dict[int, int]:

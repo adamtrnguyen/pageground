@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import importlib
 import math
+import re
 from abc import ABC, abstractmethod
 from collections import Counter
 from collections.abc import Mapping, Sequence
@@ -253,8 +254,18 @@ class ParquetCorpusBackend(RetrievalBackend):
         return self._index.read_toc(document_id)
 
 
+_FTS_SYNTAX_RE = re.compile(r'[:()"\-/+^~*\\\[\]{}!?]+')
+_FTS_BOOL_OPS = frozenset({"AND", "OR", "NOT"})
+
+
 def _sql_literal(value: str) -> str:
     return "'" + value.replace("'", "''") + "'"
+
+
+def _sanitize_fts_query(query_text: str) -> str:
+    cleaned = _FTS_SYNTAX_RE.sub(" ", query_text)
+    tokens = [tok.lower() if tok in _FTS_BOOL_OPS else tok for tok in cleaned.split()]
+    return " ".join(tokens)
 
 
 class LanceDBEnvBackend(RetrievalBackend):
@@ -277,6 +288,7 @@ class LanceDBEnvBackend(RetrievalBackend):
                 raise ImportError(
                     "LanceDBEnvBackend requires the optional `lancedb` extra (`uv sync --extra lancedb`)."
                 ) from exc
+        self._lancedb = lancedb
         self._db = lancedb.connect(str(db_path))
         self._chunks_table = chunks_table
         self._pages_table = pages_table
@@ -286,6 +298,60 @@ class LanceDBEnvBackend(RetrievalBackend):
         resp = self._db.list_tables()
         tables = getattr(resp, "tables", resp)
         return {str(name) for name in tables if not str(name).startswith("._")}
+
+    def has_text_index(self) -> bool:
+        """Return True when the chunks table exists and exposes an FTS index on `text`."""
+        if self._chunks_table not in self._table_names():
+            return False
+        tbl = self._db.open_table(self._chunks_table)
+        list_indices = getattr(tbl, "list_indices", None)
+        if callable(list_indices):
+            return any(
+                getattr(idx, "index_type", None) == "FTS" and "text" in list(getattr(idx, "columns", ()))
+                for idx in list_indices()
+            )
+        fts_cols = getattr(tbl, "fts_columns", None)
+        if fts_cols is not None:
+            return "text" in fts_cols
+        return True
+
+    def _resolve_match_query_cls(self) -> Any | None:
+        query_mod = getattr(self._lancedb, "query", None)
+        match_cls = getattr(query_mod, "MatchQuery", None)
+        if match_cls is not None:
+            return match_cls
+        if getattr(self._lancedb, "__name__", None) == "lancedb":
+            try:
+                lancedb_query = importlib.import_module("lancedb.query")
+            except ImportError:
+                return None
+            return getattr(lancedb_query, "MatchQuery", None)
+        return None
+
+    def _build_fts_query(self, query_text: str) -> object | None:
+        sanitized = _sanitize_fts_query(query_text)
+        if not sanitized:
+            return None
+        match_cls = self._resolve_match_query_cls()
+        if match_cls is not None:
+            return match_cls(query_text, "text")
+        return sanitized
+
+    @staticmethod
+    def _row_to_hit(row: Mapping[str, object]) -> SearchHit:
+        raw_score = row.get("_score", row.get("_relevance_score", 0.0))
+        score = float(str(raw_score)) if raw_score is not None else 0.0
+        raw_page = row.get("pdf_page", 1)
+        pdf_page = int(str(raw_page)) if raw_page is not None else 1
+        text = str(row.get("text", ""))
+        return SearchHit(
+            document_id=str(row.get("document_id", "")),
+            corpus=str(row.get("corpus", "docs")),
+            title=str(row.get("title", row.get("document_id", ""))),
+            pdf_page=pdf_page,
+            score=round(score, 4),
+            snippet=text[:260],
+        )
 
     def search(
         self,
@@ -297,10 +363,13 @@ class LanceDBEnvBackend(RetrievalBackend):
         k: int = 5,
     ) -> list[SearchHit]:
         query_text = f"{question} {terms}".strip()
-        if not query_text or k <= 0 or self._chunks_table not in self._table_names():
+        if not query_text or k <= 0 or not self.has_text_index():
+            return []
+        fts_query = self._build_fts_query(query_text)
+        if fts_query is None:
             return []
         tbl = self._db.open_table(self._chunks_table)
-        query = tbl.search(query_text, query_type="fts")
+        query = tbl.search(fts_query, query_type="fts")
         predicates: list[str] = []
         if corpus:
             predicates.append(f"corpus = {_sql_literal(corpus)}")
@@ -309,26 +378,7 @@ class LanceDBEnvBackend(RetrievalBackend):
         if predicates:
             query = query.where(" AND ".join(predicates), prefilter=True)
         rows = query.limit(max(1, k)).to_list()
-        hits: list[SearchHit] = []
-        for row in rows[: max(1, k)]:
-            if not isinstance(row, Mapping):
-                continue
-            raw_score = row.get("_score", row.get("_relevance_score", 0.0))
-            score = float(str(raw_score)) if raw_score is not None else 0.0
-            raw_page = row.get("pdf_page", 1)
-            pdf_page = int(str(raw_page)) if raw_page is not None else 1
-            text = str(row.get("text", ""))
-            hits.append(
-                SearchHit(
-                    document_id=str(row.get("document_id", "")),
-                    corpus=str(row.get("corpus", "docs")),
-                    title=str(row.get("title", row.get("document_id", ""))),
-                    pdf_page=pdf_page,
-                    score=round(score, 4),
-                    snippet=text[:260],
-                )
-            )
-        return hits
+        return [self._row_to_hit(row) for row in rows[: max(1, k)] if isinstance(row, Mapping)]
 
     def read_page(self, document_id: str, pdf_page: int) -> str | None:
         if self._pages_table not in self._table_names():

@@ -476,6 +476,14 @@ def test_hypothesis_provenance_gating_abstention_and_factcheck(
     assert res_abs.passed is False
     assert res_abs.channels.provenance_score == 0.0
 
+    # Coverage covered=False: ANY fabricated citation fails closed even when covered=False.
+    cov_task = BenchTask("t-cov", "coverage", "dev", "?", {"covered": False, "answering_pages": []})
+    res_cov = score_task(cov_task, json.dumps({"covered": False, "citations": fake_cits}), empty_lookup)
+    assert res_cov.passed is False
+    assert res_cov.score == 0.0
+    assert res_cov.channels.provenance_score == 0.0
+    assert res_cov.details["fabricated_citations"] == n_cits
+
     # Factcheck task: even with 100% right verdicts, unverified quotes ALWAYS gate score to 0.0.
     fc_task = BenchTask("t-fc", "factcheck", "dev", "?", {"verdicts": verdicts})
     claims = [{"id": cid, "verdict": v} for cid, v in verdicts.items()]

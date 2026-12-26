@@ -151,17 +151,17 @@ def create_app(runtime: ServingRuntime) -> FastAPI:
         backend = runtime.backends.get(body.corpus)
         if backend is None:
             raise KeyError(f"corpus {body.corpus!r} is not available")
-        with runtime.model_lock:
-            results = [
-                backend.search(
-                    item.question,
-                    terms=item.terms,
-                    document_id=body.document_id,
-                    k=body.k,
-                    rerank=body.rerank,
-                ).to_dict()
-                for item in body.queries
-            ]
+        results = [
+            backend.search(
+                item.question,
+                terms=item.terms,
+                document_id=body.document_id,
+                k=body.k,
+                rerank=body.rerank,
+                model_lock=runtime.model_lock,
+            ).to_dict()
+            for item in body.queries
+        ]
         return {"corpus": body.corpus, "results": results}
 
     def _read_page(body: Any) -> dict[str, object]:

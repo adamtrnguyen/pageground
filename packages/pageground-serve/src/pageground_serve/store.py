@@ -4,10 +4,13 @@ from __future__ import annotations
 
 import importlib
 import math
+import threading
 from abc import ABC, abstractmethod
 from collections import Counter
 from collections.abc import Mapping, Sequence
+from contextlib import AbstractContextManager, nullcontext
 from dataclasses import dataclass, field
+from typing import Any
 
 from pageground_core.abstention import (
     AbstentionEnvelope,
@@ -423,13 +426,17 @@ class LanceDBStore(CorpusStore):
         id_column: str = "document_id",
         title_column: str = "title",
         page_column: str = "pdf_page",
+        lancedb_module: Any | None = None,
     ) -> None:
-        try:
-            lancedb = importlib.import_module("lancedb")
-        except ImportError as exc:
-            raise ImportError(
-                "LanceDBStore requires the optional `lancedb` extra (`uv sync --extra lancedb`)."
-            ) from exc
+        lancedb = lancedb_module
+        if lancedb is None:
+            try:
+                lancedb = importlib.import_module("lancedb")
+            except ImportError as exc:
+                raise ImportError(
+                    "LanceDBStore requires the optional `lancedb` extra (`uv sync --extra lancedb`)."
+                ) from exc
+        self._lancedb = lancedb
         self._corpus = corpus
         self._db = lancedb.connect(db_path)
         self._vector_table = vector_table
@@ -455,11 +462,16 @@ class LanceDBStore(CorpusStore):
         tbl = self._db.open_table(self._vector_table)
         return any(idx.index_type == "FTS" and list(idx.columns) == ["text"] for idx in tbl.list_indices())
 
+    def _distance_to_score(self, dist: float) -> float:
+        if self._distance_metric.strip().lower() == "l2":
+            return 1.0 / (1.0 + max(0.0, dist))
+        return 1.0 - dist
+
     def _row_to_passage(self, row: Mapping[str, object]) -> PassageRecord:
         if "_relevance_score" in row:
             score = float(str(row["_relevance_score"]))
         elif "_distance" in row:
-            score = 1.0 - float(str(row["_distance"]))
+            score = self._distance_to_score(float(str(row["_distance"])))
         elif "_score" in row:
             score = float(str(row["_score"]))
         else:
@@ -500,6 +512,14 @@ class LanceDBStore(CorpusStore):
         rows = query.select(cols).limit(k).to_list()
         return [self._row_to_passage(row) for row in rows[:k]]
 
+    def _resolve_match_query_cls(self) -> Any:
+        query_mod = getattr(self._lancedb, "query", None)
+        match_cls = getattr(query_mod, "MatchQuery", None)
+        if match_cls is not None:
+            return match_cls
+        lancedb_query = importlib.import_module("lancedb.query")
+        return lancedb_query.MatchQuery
+
     def lexical_search(
         self,
         query_text: str,
@@ -509,8 +529,7 @@ class LanceDBStore(CorpusStore):
     ) -> list[PassageRecord]:
         if k <= 0 or not query_text.strip() or not self.has_text_index():
             return []
-        lancedb_query = importlib.import_module("lancedb.query")
-        match_query = lancedb_query.MatchQuery
+        match_query = self._resolve_match_query_cls()
         tbl = self._db.open_table(self._vector_table)
         query = tbl.search(match_query(query_text, "text"), query_type="fts")
         if document_id:
@@ -567,6 +586,11 @@ class LanceDBBackend:
     fusion: FusionParams = field(default_factory=FusionParams)
     fetch_k: int = 20
     abstention_gate: MondrianAbstentionGate = field(default_factory=MondrianAbstentionGate)
+    model_lock: threading.Lock | None = None
+
+    def _model_section(self, lock: threading.Lock | None) -> AbstractContextManager[object]:
+        active = lock if lock is not None else self.model_lock
+        return active if active is not None else nullcontext()
 
     def _empty_response(
         self,
@@ -585,10 +609,12 @@ class LanceDBBackend:
         fused: Sequence[FusedCandidate[PassageRecord]],
         *,
         rerank: bool,
+        model_lock: threading.Lock | None = None,
     ) -> tuple[list[tuple[PassageRecord, float]], list[float]]:
         if rerank and self.reranker is not None:
             pairs = [(cleaned_q, cand.item.text) for cand in fused]
-            rerank_scores = self.reranker.score_pairs(pairs)
+            with self._model_section(model_lock):
+                rerank_scores = self.reranker.score_pairs(pairs)
             paired = sorted(zip(fused, rerank_scores, strict=True), key=lambda pair: -pair[1])
             return [(cand.item, float(score)) for cand, score in paired], rerank_scores
         return [(cand.item, cand.fused_score) for cand in fused], []
@@ -623,8 +649,13 @@ class LanceDBBackend:
         document_id: str | None = None,
         k: int = 5,
         rerank: bool = True,
+        model_lock: threading.Lock | None = None,
     ) -> SearchResponse:
-        """Run hybrid dense + lexical search, convex fusion, optional rerank, lexical highlight, and abstention."""
+        """Run hybrid dense + lexical search, convex fusion, optional rerank, lexical highlight, and abstention.
+
+        Acquires `model_lock` (or `self.model_lock`) strictly around model inference (`embedder.encode`
+        and `reranker.score_pairs`), releasing it during store I/O, fusion, highlighting, and abstention.
+        """
         cleaned_q = question.strip()
         cleaned_terms = terms.strip()
         corpus = self.store.corpus_name()
@@ -632,7 +663,8 @@ class LanceDBBackend:
             return self._empty_response(corpus, cleaned_q, cleaned_terms, "empty")
 
         pool_k = max(k, self.fetch_k)
-        q_vec = self.embedder.encode([cleaned_q], is_query=True)[0]
+        with self._model_section(model_lock):
+            q_vec = self.embedder.encode([cleaned_q], is_query=True)[0]
         dense_hits = self.store.dense_search(q_vec, k=pool_k, document_id=document_id)
 
         lexical_query = f"{cleaned_q} {cleaned_terms}".strip()
@@ -650,7 +682,12 @@ class LanceDBBackend:
         if not fused:
             return self._empty_response(corpus, cleaned_q, cleaned_terms, retrieval_mode)
 
-        ordered_items, rerank_scores = self._order_candidates(cleaned_q, fused, rerank=rerank)
+        ordered_items, rerank_scores = self._order_candidates(
+            cleaned_q,
+            fused,
+            rerank=rerank,
+            model_lock=model_lock,
+        )
         top_hits = self._highlight_hits(ordered_items, k=k, highlight_query=lexical_query)
         lead = top_hits[0]
         qpp = extract_qpp_features(

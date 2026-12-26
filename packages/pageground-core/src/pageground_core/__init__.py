@@ -48,6 +48,7 @@ from pageground_core.pairwise import (
     summarize_pairwise,
 )
 from pageground_core.provenance import (
+    PROVENANCE_SCORER_VERSION,
     PageLookup,
     TaskScore,
     extract_last_json_object,
@@ -156,6 +157,7 @@ __all__ = [
     "MANIFEST_SCHEMA_VERSION",
     "N_DIRECTIVE_AMBIGUOUS",
     "N_DIRECTIVE_REJECT",
+    "PROVENANCE_SCORER_VERSION",
     "QPP_FEATURE_NAMES",
     "RRF_K",
     "AbstentionConfig",

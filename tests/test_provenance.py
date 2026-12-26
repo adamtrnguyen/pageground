@@ -5,13 +5,15 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+from pageground_core import PROVENANCE_SCORER_VERSION as ROOT_SCORER_VERSION
 from pageground_core.provenance import (
+    PROVENANCE_SCORER_VERSION,
     extract_last_json_object,
     gdpo_channel_advantages,
     quote_found,
     score_task,
 )
-from pageground_core.schema import RewardChannels, load_sample_bundle
+from pageground_core.schema import BenchTask, RewardChannels, load_sample_bundle
 
 SAMPLE_BUNDLE = Path(__file__).resolve().parents[1] / "data" / "sample" / "mini_corpus.json"
 
@@ -218,3 +220,100 @@ def test_gdpo_channel_advantages_preserves_provenance_signal() -> None:
     assert adv[0] > 0.0
     assert adv[1] < 0.0
     assert abs(sum(adv)) < 1e-4
+
+
+def test_coverage_false_rejects_fabricated_citations_and_stamps_scorer_version() -> None:
+    bundle = load_sample_bundle(SAMPLE_BUNDLE)
+    assert PROVENANCE_SCORER_VERSION == "2"
+    assert ROOT_SCORER_VERSION == PROVENANCE_SCORER_VERSION
+
+    cov_absent = BenchTask("cov-absent", "coverage", "dev", "?", {"covered": False, "answering_pages": []})
+
+    # Clean uncovered response with zero citations passes with full provenance and version stamp.
+    clean = score_task(cov_absent, json.dumps({"covered": False, "citations": []}), bundle.lookup_page)
+    assert clean.passed is True
+    assert clean.score == 1.0
+    assert clean.channels.provenance_score == 1.0
+    assert clean.channels.task_score == 1.0
+    assert clean.details["fabricated_citations"] == 0
+    assert clean.details["scorer_version"] == PROVENANCE_SCORER_VERSION
+
+    # Fabricated citation when covered=False MUST fail closed even when covered flag is False.
+    fabricated = score_task(
+        cov_absent,
+        json.dumps(
+            {
+                "covered": False,
+                "citations": [
+                    {
+                        "document_id": "open-kv-2026",
+                        "pdf_page": 2,
+                        "quote": "fabricated sentence not grounded in any uncovered answer",
+                    }
+                ],
+            }
+        ),
+        bundle.lookup_page,
+    )
+    assert fabricated.passed is False
+    assert fabricated.score == 0.0
+    assert fabricated.channels.provenance_score == 0.0
+    assert fabricated.details["fabricated_citations"] == 1
+    assert fabricated.details["scorer_version"] == PROVENANCE_SCORER_VERSION
+
+    # Even a verbatim quote from another page counts as a fabricated citation when covered=False.
+    verbatim_but_uncovered = score_task(
+        cov_absent,
+        json.dumps(
+            {
+                "covered": False,
+                "citations": [
+                    {
+                        "document_id": "open-kv-2026",
+                        "pdf_page": 2,
+                        "quote": "Automatic prefix caching reuses KV blocks across shared system prompts",
+                    }
+                ],
+            }
+        ),
+        bundle.lookup_page,
+    )
+    assert verbatim_but_uncovered.passed is False
+    assert verbatim_but_uncovered.score == 0.0
+    assert verbatim_but_uncovered.channels.provenance_score == 0.0
+    assert verbatim_but_uncovered.details["fabricated_citations"] == 1
+
+    # Parse errors and every suite stamp scorer_version cleanly.
+    bad_json = score_task(cov_absent, "not json", bundle.lookup_page)
+    assert bad_json.details["scorer_version"] == PROVENANCE_SCORER_VERSION
+    for task in bundle.tasks:
+        graded = score_task(task, json.dumps({}), bundle.lookup_page)
+        assert graded.details["scorer_version"] == PROVENANCE_SCORER_VERSION
+
+
+def test_section_quote_optional_when_omitted_but_fail_closed_when_blank_or_invalid() -> None:
+    bundle = load_sample_bundle(SAMPLE_BUNDLE)
+    sec_task = BenchTask(
+        "sec-quote",
+        "section",
+        "dev",
+        "?",
+        {"document_id": "open-rl-2026", "pdf_page": 2, "section": "2.4"},
+    )
+    base = {"document_id": "open-rl-2026", "pdf_page": 2, "section": "2.4"}
+
+    # Omitted quote and explicit None remain valid optional section-pinpoint answers.
+    assert score_task(sec_task, json.dumps(base), bundle.lookup_page).passed is True
+    assert score_task(sec_task, json.dumps({**base, "quote": None}), bundle.lookup_page).passed is True
+
+    # Valid verbatim quote passes.
+    valid_q = "Decoupled group normalization standardizes each reward channel independently"
+    ok = score_task(sec_task, json.dumps({**base, "quote": valid_q}), bundle.lookup_page)
+    assert ok.passed is True
+    assert ok.channels.provenance_score == 1.0
+
+    # Explicitly provided empty, whitespace, non-string, or fabricated quote fails closed.
+    for bad_quote in ("", "   ", 12345, ["fabricated"], "completely bogus words not present"):
+        res = score_task(sec_task, json.dumps({**base, "quote": bad_quote}), bundle.lookup_page)
+        assert res.passed is False
+        assert res.channels.provenance_score == 0.0

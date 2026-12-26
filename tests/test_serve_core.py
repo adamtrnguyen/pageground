@@ -2,8 +2,12 @@
 
 from __future__ import annotations
 
+import concurrent.futures
 import math
+import threading
+import time
 from collections.abc import Sequence
+from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
@@ -18,15 +22,20 @@ from pageground_serve import (
     CalibrationObservation,
     CorpusRegistry,
     CorpusSpec,
+    CorpusStore,
     Embedder,
     EmbeddingSpace,
     FusionParams,
     InMemoryCorpusStore,
     LanceDBBackend,
+    LanceDBStore,
     MondrianAbstentionGate,
+    PageContent,
+    PassageRecord,
     Reranker,
     ServeSettings,
     ServingRuntime,
+    TocEntry,
     best_sentence,
     best_sentence_lexical,
     calibrate_mondrian_gate,
@@ -37,6 +46,7 @@ from pageground_serve import (
     reciprocal_rank_fusion,
     split_sentences,
 )
+from tests.fakes import FakeLanceDBModule, FakeMatchQuery
 
 
 class _KeywordEmbedder(Embedder):
@@ -466,3 +476,269 @@ def test_store_filtering_toc_unreranked_and_optional_lancedb_extra() -> None:
     # LanceDBStore raises an actionable ImportError when optional `lancedb` extra is absent
     with pytest.raises(ImportError, match="lancedb"):
         LanceDBStore("open_library", ":memory:")
+
+
+def test_lancedb_store_distance_metrics_fts_and_pages(tmp_path: Path) -> None:
+    fake_lancedb = FakeLanceDBModule(with_query_module=True, strict_fts_syntax=True)
+    db_path = str(tmp_path / "serve.lance")
+    conn = fake_lancedb.connect(db_path)
+    chunks_tbl = conn.create_table(
+        "chunks",
+        [
+            {
+                "chunk_id": "c1",
+                "document_id": "vllm-paged-attn",
+                "title": "PagedAttention",
+                "pdf_page": 1,
+                "printed_page": "1",
+                "text": "PagedAttention partitions the KV-cache into fixed-size blocks.",
+                "vector": [1.0, 0.0],
+            },
+            {
+                "chunk_id": "c2",
+                "document_id": "sgr-mondrian",
+                "title": "Mondrian Bounds",
+                "pdf_page": 1,
+                "printed_page": "i",
+                "text": "Mondrian Clopper-Pearson bounds calibrate each corpus threshold.",
+                "vector": [3.0, 0.0],
+            },
+        ],
+    )
+    conn.create_table(
+        "pages",
+        [
+            {
+                "document_id": "vllm-paged-attn",
+                "title": "PagedAttention",
+                "pdf_page": 1,
+                "printed_page": "1",
+                "text": "Verbatim page one text.",
+            }
+        ],
+    )
+    conn.create_table(
+        "toc",
+        [
+            {
+                "document_id": "vllm-paged-attn",
+                "title": "1 Introduction",
+                "pdf_page": 1,
+                "printed_page": "1",
+                "level": 1,
+            }
+        ],
+    )
+
+    # Without FTS index, lexical_search returns [] cleanly.
+    l2_store = LanceDBStore("open_library", db_path, distance_metric="l2", lancedb_module=fake_lancedb)
+    assert l2_store.has_text_index() is False
+    assert l2_store.lexical_search("PagedAttention", k=2) == []
+
+    # L2 distance converts via 1 / (1 + dist) so dist=0 -> 1.0 and dist=4 -> 0.2 (never negative!).
+    l2_hits = l2_store.dense_search([1.0, 0.0], k=2)
+    assert [h.chunk_id for h in l2_hits] == ["c1", "c2"]
+    assert l2_hits[0].score == pytest.approx(1.0)
+    assert l2_hits[1].score == pytest.approx(1.0 / (1.0 + 4.0))
+
+    # Cosine distance converts via 1 - dist.
+    cos_store = LanceDBStore("open_library", db_path, distance_metric="cosine", lancedb_module=fake_lancedb)
+    cos_hits = cos_store.dense_search([0.0, 1.0], k=2)
+    assert all(h.score == pytest.approx(0.0) for h in cos_hits)
+
+    # After creating FTS index, lexical_search uses MatchQuery and survives operator syntax.
+    chunks_tbl.create_fts_index("text", replace=True)
+    assert l2_store.has_text_index() is True
+    lex_hits = l2_store.lexical_search('PagedAttention: (KV-cache) AND "blocks"', k=2, document_id="vllm-paged-attn")
+    assert len(lex_hits) == 1
+    assert lex_hits[0].chunk_id == "c1"
+    last_q, last_type = chunks_tbl.search_calls[-1]
+    assert last_type == "fts"
+    assert isinstance(last_q, FakeMatchQuery)
+
+    page = l2_store.read_page("vllm-paged-attn", 1)
+    assert page is not None
+    assert page.text == "Verbatim page one text."
+    toc = l2_store.read_toc("vllm-paged-attn")
+    assert len(toc) == 1
+    assert toc[0].title == "1 Introduction"
+
+
+class _ConcurrencyProbe:
+    """Thread-safe concurrency tracker for store I/O vs. model inference mutual exclusion tests."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self.io_in_flight = 0
+        self.max_io_in_flight = 0
+        self.model_in_flight = 0
+        self.max_model_in_flight = 0
+        self.first_entered_io = threading.Event()
+        self.two_in_io = threading.Event()
+        self.release_io = threading.Event()
+
+    def enter_model(self) -> None:
+        with self._lock:
+            self.model_in_flight += 1
+            self.max_model_in_flight = max(self.max_model_in_flight, self.model_in_flight)
+
+    def exit_model(self) -> None:
+        with self._lock:
+            self.model_in_flight -= 1
+
+    def enter_io(self) -> None:
+        with self._lock:
+            self.io_in_flight += 1
+            self.max_io_in_flight = max(self.max_io_in_flight, self.io_in_flight)
+            if self.io_in_flight >= 1:
+                self.first_entered_io.set()
+            if self.io_in_flight >= 2:
+                self.two_in_io.set()
+
+    def exit_io(self) -> None:
+        with self._lock:
+            self.io_in_flight -= 1
+
+
+class _TrackingEmbedder(_KeywordEmbedder):
+    def __init__(self, probe: _ConcurrencyProbe) -> None:
+        self._probe = probe
+
+    def encode(self, texts: Sequence[str], *, is_query: bool = False) -> list[list[float]]:
+        self._probe.enter_model()
+        try:
+            time.sleep(0.015)
+            return super().encode(texts, is_query=is_query)
+        finally:
+            self._probe.exit_model()
+
+
+class _TrackingReranker(_OverlapReranker):
+    def __init__(self, probe: _ConcurrencyProbe) -> None:
+        self._probe = probe
+
+    def score_pairs(self, pairs: Sequence[tuple[str, str]]) -> list[float]:
+        self._probe.enter_model()
+        try:
+            time.sleep(0.015)
+            return super().score_pairs(pairs)
+        finally:
+            self._probe.exit_model()
+
+
+class _BlockingIOStore(CorpusStore):
+    def __init__(self, inner: InMemoryCorpusStore, probe: _ConcurrencyProbe) -> None:
+        self._inner = inner
+        self._probe = probe
+
+    def corpus_name(self) -> str:
+        return self._inner.corpus_name()
+
+    def has_text_index(self) -> bool:
+        return self._inner.has_text_index()
+
+    def dense_search(
+        self,
+        query_vector: Sequence[float],
+        *,
+        k: int,
+        document_id: str | None = None,
+    ) -> list[PassageRecord]:
+        self._probe.enter_io()
+        try:
+            assert self._probe.release_io.wait(timeout=5.0), "timed out waiting for I/O barrier release"
+            return self._inner.dense_search(query_vector, k=k, document_id=document_id)
+        finally:
+            self._probe.exit_io()
+
+    def lexical_search(
+        self,
+        query_text: str,
+        *,
+        k: int,
+        document_id: str | None = None,
+    ) -> list[PassageRecord]:
+        return self._inner.lexical_search(query_text, k=k, document_id=document_id)
+
+    def read_page(self, document_id: str, pdf_page: int) -> PageContent | None:
+        return self._inner.read_page(document_id, pdf_page)
+
+    def read_toc(self, document_id: str) -> list[TocEntry]:
+        return self._inner.read_toc(document_id)
+
+
+def test_model_lock_scoped_to_inference_not_lancedb_io() -> None:
+    """Verify slow store I/O does not block `/embeddings`, `/score-pairs`, or concurrent `/query` I/O,
+    while model inference calls (`encode` + `score_pairs`) remain strictly mutually excluded.
+    """
+    docs, pages = _sample_docs_and_pages()
+    probe = _ConcurrencyProbe()
+    inner_store = InMemoryCorpusStore("open_library", docs, pages, embedder=_KeywordEmbedder())
+    embedder = _TrackingEmbedder(probe)
+    reranker = _TrackingReranker(probe)
+    backend = LanceDBBackend(
+        store=_BlockingIOStore(inner_store, probe), embedder=embedder, reranker=reranker, fetch_k=10
+    )
+    settings = ServeSettings(corpora=(CorpusSpec(name="open_library", db_path=":memory:"),))
+    runtime = ServingRuntime(
+        settings=settings,
+        registry=settings.registry(),
+        backends={"open_library": backend},
+        embedder=embedder,
+        reranker=reranker,
+    )
+    app = create_app(runtime)
+    query_payload = {
+        "corpus": "open_library",
+        "queries": [{"question": "How does PagedAttention prevent fragmentation?"}],
+        "k": 2,
+        "rerank": True,
+    }
+
+    def _run_query() -> int:
+        with TestClient(app) as client:
+            return client.post("/query", json=query_payload).status_code
+
+    def _run_embeddings() -> int:
+        with TestClient(app) as client:
+            return client.post(
+                "/embeddings",
+                json={"texts": ["PagedAttention blocks"], "input_type": "query"},
+            ).status_code
+
+    def _run_score_pairs() -> int:
+        with TestClient(app) as client:
+            return client.post(
+                "/score-pairs",
+                json={"pairs": [["PagedAttention", "PagedAttention partitions KV-cache blocks"]]},
+            ).status_code
+
+    with concurrent.futures.ThreadPoolExecutor(max_workers=6) as pool:
+        fut_q1 = pool.submit(_run_query)
+        assert probe.first_entered_io.wait(timeout=5.0), "first /query never entered store I/O"
+
+        # While fut_q1 is parked inside store.dense_search, /embeddings and /score-pairs MUST complete!
+        assert _run_embeddings() == 200
+        assert _run_score_pairs() == 200
+
+        # A second /query MUST also embed and enter store.dense_search concurrently with fut_q1!
+        fut_q2 = pool.submit(_run_query)
+        assert probe.two_in_io.wait(timeout=5.0), "second /query was blocked from entering concurrent store I/O"
+
+        # Release both /query I/O calls while firing concurrent model calls to verify strict mutual exclusion.
+        probe.release_io.set()
+        extra_futs = [
+            pool.submit(_run_embeddings),
+            pool.submit(_run_score_pairs),
+            pool.submit(_run_embeddings),
+            pool.submit(_run_score_pairs),
+        ]
+        statuses = [
+            fut_q1.result(timeout=5.0),
+            fut_q2.result(timeout=5.0),
+            *(f.result(timeout=5.0) for f in extra_futs),
+        ]
+
+    assert all(code == 200 for code in statuses)
+    assert probe.max_io_in_flight >= 2
+    assert probe.max_model_in_flight == 1
